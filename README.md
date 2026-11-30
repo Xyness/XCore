@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Xyness/XCore/releases"><img src="https://img.shields.io/badge/version-2.1-4fb3a0?style=flat-square&labelColor=24292f" alt="Version 2.1"></a>
+  <a href="https://github.com/Xyness/XCore/releases"><img src="https://img.shields.io/badge/version-2.1.1-4fb3a0?style=flat-square&labelColor=24292f" alt="Version 2.1.1"></a>
   <img src="https://img.shields.io/badge/Paper-1.21.1%2B-57606a?style=flat-square&labelColor=24292f" alt="Paper 1.21.1+">
   <img src="https://img.shields.io/badge/Folia-supported-57606a?style=flat-square&labelColor=24292f" alt="Folia supported">
   <img src="https://img.shields.io/badge/Java-21%2B-57606a?style=flat-square&labelColor=24292f" alt="Java 21+">
@@ -96,7 +96,7 @@ More on the [dashboard settings](https://celestis.dev/plugins/xcore/wiki/configu
 
 XCore needs Paper 1.21.1 or newer, or Folia, and Java 21 or newer. Vault and PlaceholderAPI are optional: Vault shows the economy to other plugins, PlaceholderAPI serves the placeholders.
 
-1. **Put `XCore-2.1.jar` in `plugins/`.** It is on the [releases](https://github.com/Xyness/XCore/releases) page; the plugins that run on it go in `plugins/` too.
+1. **Put `XCore-2.1.1.jar` in `plugins/`.** It is on the [releases](https://github.com/Xyness/XCore/releases) page; the plugins that run on it go in `plugins/` too.
 2. **Start the server.** XCore writes `plugins/XCore/config.yml`, and each plugin its own `config.yml` in `plugins/<name>/`. On a single server, SQLite needs nothing more.
 3. **Run `/xcore dashboard`** and open the link. For a network, set MySQL or PostgreSQL and `cross-server` in [`config.yml`](#configuration) first, then restart.
 
@@ -108,7 +108,7 @@ XCore needs Paper 1.21.1 or newer, or Folia, and Java 21 or newer. Vault and Pla
 In 1.x the four plugins were addons, loaded by XCore from `plugins/XCore/addons/`. In 2.0 each one is a Paper plugin of its own, and each needs XCore 2.0. The database does not change: same tables, nothing to migrate.
 
 1. Stop the server.
-2. In `plugins/`, replace `XCore-1.x.jar` with `XCore-2.1.jar`. XCore always comes first, in this same stop.
+2. In `plugins/`, replace `XCore-1.x.jar` with `XCore-2.1.1.jar`. XCore always comes first, in this same stop.
 3. Put the 2.0 jar of each plugin in `plugins/`, and delete its old jar from `plugins/XCore/addons/`.
 4. Start the server.
 
@@ -125,7 +125,7 @@ The whole guide, with what the console says, the network case and how to roll ba
 
 ## The plugins built on it
 
-Five plugins, sold on BuiltByBit. Since 2.0 each one is a Paper plugin of its own: it goes in `plugins/` next to XCore. XShop needs XCore 2.1, XAntiLag 2.1 needs 2.0.1, and the three others run on any 2.x.
+Five plugins, sold on BuiltByBit. Since 2.0 each one is a Paper plugin of its own: it goes in `plugins/` next to XCore. XShop and XAuctionHouse need XCore 2.1.1, XAntiLag needs 2.0.1, and XBans and XLogin run on any 2.x.
 
 | Plugin | What it does |
 |---|---|
@@ -469,7 +469,7 @@ repositories {
     maven { url 'https://jitpack.io' }
 }
 dependencies {
-    compileOnly 'com.github.Xyness:XCore:2.1'
+    compileOnly 'com.github.Xyness:XCore:2.1.1'
 }
 ```
 
@@ -490,7 +490,7 @@ dependencies {
     <dependency>
         <groupId>com.github.Xyness</groupId>
         <artifactId>XCore</artifactId>
-        <version>2.1</version>
+        <version>2.1.1</version>
         <scope>provided</scope>
     </dependency>
 </dependencies>
@@ -1200,7 +1200,7 @@ public void onInventoryClick(InventoryClickEvent event) {
 }
 ```
 
-**A paginated screen.** `PagedGui` covers what a list screen always needs: page maths, the bar at 48 / 49 / 50, the blink task and its cancellation, and the click routing. XCore listens for these screens itself, so nothing has to be registered.
+**A paginated screen.** `PagedGui` covers what a list screen always needs: page maths, the bar (previous, back and next, found since 2.1.1 by the names the menu file gives them, wherever it puts them: `BackPage`, `NextPage`, `back` or `BackTo…`), the blink task and its cancellation, and the click routing. A button the file gives a command or a close does that and nothing else. XCore listens for these screens itself, so nothing has to be registered.
 
 ```java
 public class WarpGui extends PagedGui<Warp> {

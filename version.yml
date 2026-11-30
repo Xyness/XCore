@@ -1,16 +1,11 @@
 # Version
-version: 2.1
+version: 2.1.1
 
 # Update date
-date: 27/11/2026
+date: 30/11/2026
 
 # Update notes
 update-notes:
-- "Needed by XShop, the new shop plugin of the family"
-- "The dashboard draws every item icon itself: stairs, slabs, chests, beds and the rest look like they do in your inventory"
-- "Dashboard forms have number, switch, list, currency and item fields, and a table can edit a row in place"
-- "New dashboard page that shows a container as an inventory grid"
-- "Icons and item names keep working when the asset mirror is behind a brand new Minecraft version"
-- "Plugins get one way to take and give money, whether it is an XCore currency or another economy plugin"
-- "A click on an empty slot of a menu no longer plays a sound"
-- "An item a plugin was handing to a player at the very moment the server stopped goes to their delivery instead of being lost"
+- "Needed by XAuctionHouse 2.1"
+- "Page buttons of the menus follow your menu files: previous, next and back work wherever you put them"
+- "In list menus, a button you give a command or a close in the menu file does that, and nothing else"
