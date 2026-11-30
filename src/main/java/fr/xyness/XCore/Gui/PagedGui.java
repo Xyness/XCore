@@ -15,9 +15,13 @@ import fr.xyness.XCore.Lang.LangNamespace;
 import fr.xyness.XCore.Utils.SchedulerAdapter;
 
 /**
- * Base class for a paginated screen: pages, the bar at 48 / 49 / 50, the blink task and its
+ * Base class for a paginated screen: pages, the bar (previous, back, next), the blink task and its
  * cancellation, and the sound, permission and action keys of the YAML definition. A subclass
  * supplies the list and how to draw one entry.
+ *
+ * <p>The bar follows the file: its buttons are found by the names the file gives them, wherever it
+ * puts them (see {@link #roleOfKey}). A button the file gives a command or a close does that and
+ * nothing else.</p>
  *
  * <pre>{@code
  * public class WarpGui extends PagedGui<Warp> {
@@ -43,10 +47,24 @@ public abstract class PagedGui<T> implements InventoryHolder {
     /** How often the bar buttons alternate, in ticks. */
     protected static final long BLINK_PERIOD = 10L;
 
-    /** Bottom bar, the same three slots in every addon. */
+    /**
+     * Where the shipped files put the bar: previous, back, next. Since 2.1.1 only a file that names
+     * no button of a kind falls back on its slot (a file written before, a screen that draws its
+     * back button itself); a named button is found wherever the file puts it.
+     */
     protected static final int SLOT_PREVIOUS = 48;
     protected static final int SLOT_BACK = 49;
     protected static final int SLOT_NEXT = 50;
+
+    /**
+     * What a button of the bar does.
+     *
+     * @since 2.1.1
+     */
+    protected enum BarRole { PREVIOUS, BACK, NEXT }
+
+    /** Which slot holds which button of the bar, read from the file once (see {@link #bar()}). */
+    private java.util.Map<Integer, BarRole> bar;
 
     private final SchedulerAdapter scheduler;
     private final GuiUtils guiUtils;
@@ -181,12 +199,100 @@ public abstract class PagedGui<T> implements InventoryHolder {
     }
 
     /**
-     * Called when the middle button of the bar is clicked.
+     * Called when the bar's back button is clicked: the one the file names {@code back} or
+     * {@code BackTo…}, or slot 49 in a file that names none. Not called when the file gives the
+     * button a command or a close for that click: the file's action is the whole of it.
      *
      * @param viewer Who clicked.
      */
     protected void onBack(Player viewer) {
         viewer.closeInventory();
+    }
+
+    /**
+     * Called when the bar's back button is clicked, with the button the file puts there: a screen
+     * that knows the names of its buttons acts on the name, not on the slot. Calls
+     * {@link #onBack(Player)} unless overridden, so a screen written before 2.1.1 works as it did.
+     *
+     * @param viewer Who clicked.
+     * @param button The file's button in the slot clicked, {@code null} when the file puts none
+     *               there (slot 49 of a file that names no back button).
+     * @since 2.1.1
+     */
+    protected void onBack(Player viewer, GuiItem button) {
+        onBack(viewer);
+    }
+
+    /**
+     * What a button of the file does in the bar, by its name: {@code BackPage} (or
+     * {@code PreviousPage}) turns back a page, {@code NextPage} turns forward, {@code back} and every
+     * {@code BackTo…} leave the screen. Any other name is a button of the file's own.
+     *
+     * @param key The button's name in the file.
+     * @return Its role, or {@code null} for a button that is not part of the bar.
+     * @since 2.1.1
+     */
+    protected static BarRole roleOfKey(String key) {
+        if (key == null) return null;
+        String name = key.toLowerCase(java.util.Locale.ROOT);
+        if (name.equals("backpage") || name.equals("previouspage") || name.equals("previous")) return BarRole.PREVIOUS;
+        if (name.equals("nextpage") || name.equals("next")) return BarRole.NEXT;
+        if (name.equals("back") || name.startsWith("backto")) return BarRole.BACK;
+        return null;
+    }
+
+    /**
+     * Which slot holds which button of the bar: every button named for a role, wherever the file
+     * puts it. A role the file names no button for keeps the slot it always had (48, 49, 50), so a
+     * file written before 2.1.1, or a screen that draws its back button itself, works as it did.
+     */
+    private java.util.Map<Integer, BarRole> bar() {
+        java.util.Map<Integer, BarRole> known = bar;
+        if (known != null) return known;
+        known = barRoles(definition.items());
+        bar = known;
+        return known;
+    }
+
+    /** {@link #bar()} for a list of items: what each slot holds, kept apart for the tests. */
+    static java.util.Map<Integer, BarRole> barRoles(java.util.Collection<GuiItem> items) {
+        java.util.Map<Integer, BarRole> map = new java.util.HashMap<>();
+        java.util.EnumSet<BarRole> named = java.util.EnumSet.noneOf(BarRole.class);
+        for (GuiItem item : items) {
+            BarRole role = roleOfKey(item.getKey());
+            if (role == null || item.getSlot() < 0) continue;
+            map.putIfAbsent(item.getSlot(), role);
+            named.add(role);
+        }
+        if (!named.contains(BarRole.PREVIOUS)) map.putIfAbsent(SLOT_PREVIOUS, BarRole.PREVIOUS);
+        if (!named.contains(BarRole.BACK)) map.putIfAbsent(SLOT_BACK, BarRole.BACK);
+        if (!named.contains(BarRole.NEXT)) map.putIfAbsent(SLOT_NEXT, BarRole.NEXT);
+        return map;
+    }
+
+    /**
+     * Whether a slot holds a button of the bar that the bar draws itself: a screen drawing the
+     * rest of its file skips these, as it used to skip 48, 49 and 50.
+     *
+     * @param slot A slot of the screen.
+     * @return {@code true} for a slot the file puts a bar button in.
+     * @since 2.1.1
+     */
+    protected final boolean isBarSlot(int slot) {
+        return bar().containsKey(slot) && definition.itemAt(slot) != null;
+    }
+
+    /**
+     * Whether the file gives a button, for this click, an action that replaces what the button
+     * does: a command or a close. A message only adds to it.
+     */
+    static boolean takesOver(GuiItem button, ClickType click) {
+        if (button == null) return false;
+        for (GuiAction action : button.getActions(ClickKind.fromBukkit(click))) {
+            if (action instanceof fr.xyness.XCore.Gui.Actions.CommandAction
+                    || action instanceof fr.xyness.XCore.Gui.Actions.CloseInventoryAction) return true;
+        }
+        return false;
     }
 
     /**
@@ -502,28 +608,29 @@ public abstract class PagedGui<T> implements InventoryHolder {
         drawBar(blinkState[0]);
     }
 
-    /** Draws the three navigation buttons, from the definition when it declares them. */
+    /**
+     * Draws the buttons of the bar where the file puts them: previous only when there is a page
+     * before, next only when there is one after, back always.
+     */
     protected void drawBar(boolean on) {
-        GuiItem previous = definition.itemAt(SLOT_PREVIOUS);
-        if (previous != null && page > 1) {
-            inventory.setItem(SLOT_PREVIOUS, guiUtils.blinkBarItem(blink, lang, previous, on, viewer,
-                    "page", String.valueOf(page - 1), "max", String.valueOf(maxPage)));
-        } else if (previous != null) {
-            inventory.setItem(SLOT_PREVIOUS, null);
-        }
-
-        GuiItem back = definition.itemAt(SLOT_BACK);
-        if (back != null) {
-            inventory.setItem(SLOT_BACK, guiUtils.blinkBarItem(blink, lang, back, on, viewer,
-                    "page", String.valueOf(page), "max", String.valueOf(maxPage)));
-        }
-
-        GuiItem next = definition.itemAt(SLOT_NEXT);
-        if (next != null && page < maxPage) {
-            inventory.setItem(SLOT_NEXT, guiUtils.blinkBarItem(blink, lang, next, on, viewer,
-                    "page", String.valueOf(page + 1), "max", String.valueOf(maxPage)));
-        } else if (next != null) {
-            inventory.setItem(SLOT_NEXT, null);
+        for (var entry : bar().entrySet()) {
+            int slot = entry.getKey();
+            GuiItem button = definition.itemAt(slot);
+            // A role kept at its old slot with nothing there: the screen may draw its own (XBans'
+            // "back to the profile" in a file older than the button).
+            if (button == null || slot >= inventory.getSize()) continue;
+            switch (entry.getValue()) {
+                case PREVIOUS -> inventory.setItem(slot, page > 1
+                        ? guiUtils.blinkBarItem(blink, lang, button, on, viewer,
+                                "page", String.valueOf(page - 1), "max", String.valueOf(maxPage))
+                        : null);
+                case NEXT -> inventory.setItem(slot, page < maxPage
+                        ? guiUtils.blinkBarItem(blink, lang, button, on, viewer,
+                                "page", String.valueOf(page + 1), "max", String.valueOf(maxPage))
+                        : null);
+                case BACK -> inventory.setItem(slot, guiUtils.blinkBarItem(blink, lang, button, on, viewer,
+                        "page", String.valueOf(page), "max", String.valueOf(maxPage)));
+            }
         }
     }
 
@@ -572,17 +679,24 @@ public abstract class PagedGui<T> implements InventoryHolder {
         int slot = event.getSlot();
         if (!GuiUtils.handleCommonFeatures(player, slot, event.getClick(), definition)) return;
 
-        if (slot == SLOT_PREVIOUS && page > 1) {
-            goTo(page - 1);
-            return;
-        }
-        if (slot == SLOT_NEXT && page < maxPage) {
-            goTo(page + 1);
-            return;
-        }
-        if (slot == SLOT_BACK) {
-            onBack(player);
-            return;
+        // A command or a close the file gives the clicked button ran just above: it is the whole of
+        // the click, the screen adds nothing of its own (unless an entry of the page sits there).
+        if (takesOver(definition.itemAt(slot), event.getClick()) && entryAt(slot) == null) return;
+
+        BarRole role = bar().get(slot);
+        if (role != null) {
+            if (role == BarRole.PREVIOUS && page > 1) {
+                goTo(page - 1);
+                return;
+            }
+            if (role == BarRole.NEXT && page < maxPage) {
+                goTo(page + 1);
+                return;
+            }
+            if (role == BarRole.BACK) {
+                onBack(player, definition.itemAt(slot));
+                return;
+            }
         }
 
         T entry = entryAt(slot);
