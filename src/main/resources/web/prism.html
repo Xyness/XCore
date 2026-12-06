@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>XCore</title>
+  <!--
+    One page of XCore's dashboard inside Prism's (2.2): Prism serves this folder to a frame of its own
+    and gives it window.prism; js/prism.js sends XCore's requests through it, then draws the page with
+    XCore's own scripts and styles.
+  -->
+  <link rel="stylesheet" href="css/theme.css">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/pages.css">
+  <style>
+    html, body { background: transparent; }
+    body { margin: 0; position: relative; }
+    .prism-marks { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+    .prism-marks > i { position: absolute; left: 0; width: 1px; height: 1px; }
+    .prism-view { padding: 0 0 0.5rem; }
+    .prism-note { color: var(--text-2); }
+
+    /* Prism's dashboard follows its own theme switch: in light, XCore takes the same colours. */
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --bg: #f6f5fa;
+      --bg-subtle: #efedf6;
+      --surface: #ffffff;
+      --surface-2: #f4f2fa;
+      --line: #e4e1ee;
+      --line-2: #cfcbe0;
+      --text: #17161f;
+      --text-2: #55536a;
+      --text-3: #75738a;
+      --accent: #6a23d9;
+      --accent-hi: #7b2ff7;
+      --accent-dim: #6a23d9;
+      --accent-soft: rgba(106, 35, 217, 0.1);
+      --on-accent: #ffffff;
+      --info: #1e6fd1;
+      --success: #138a4f;
+      --warning: #b4630a;
+      --danger: #c62828;
+      --on-danger: #ffffff;
+      --overlay: rgba(23, 22, 31, 0.36);
+      --shadow-pop: 0 1px 2px rgba(40, 32, 70, 0.08), 0 22px 48px -18px rgba(40, 32, 70, 0.38);
+      --glass-tint: #ffffff;
+      --glass-tint-deep: #ffffff;
+      --glass-rim-hi: #e4e1ee;
+      --glass-rim-mid: #e4e1ee;
+      --glass-rim-lo: #e4e1ee;
+      --edge-fade: transparent;
+      --ambient-grid: transparent;
+      --tone-yellow: #9a7400;
+      --heat-cold: #dfe6f5;
+      --heat-empty: rgba(23, 22, 31, 0.04);
+      --tint-0: #e3e8f2;
+      --tint-1: #e9e4f3;
+      --tint-2: #dfeeec;
+      --tint-3: #f2e9df;
+      --tint-4: #f1e3e8;
+      --tint-5: #e5eedf;
+    }
+
+    /* The page Prism opened: Prism already names it above the frame, with its tabs. Its buttons stay. */
+    .prism-view[data-home] > .page > .page-head > .page-heading { display: none; }
+    .prism-view[data-home] > .page > .page-head { justify-content: flex-end; margin-bottom: 1rem; }
+    .prism-view[data-home] > .page > .page-head:not(:has(.page-actions:not([hidden]) > *)) { display: none; }
+
+    /* Toasts are Prism's (js/prism.js hands them over); dialogs open where the reader is looking. */
+    .toasts { display: none !important; }
+    .prism-frame .dialog[open] { inset: calc(var(--seen-top, 0px) + 1rem) 0 auto 0; margin: 0 auto; }
+    .prism-frame .dialog,
+    .prism-frame .dialog-body { max-height: calc(max(var(--seen-height, 100vh), 22.5rem) - 2rem); }
+  </style>
+</head>
+<body>
+  <main id="view" class="prism-view"></main>
+  <script type="module" src="js/prism.js"></script>
+</body>
+</html>

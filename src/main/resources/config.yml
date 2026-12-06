@@ -105,6 +105,11 @@ web-dashboard:
   # on the same machine, set "127.0.0.1": the dashboard is then only reachable through the proxy
   # and its HTTPS, never directly. Read at startup: restart the server to change it.
   bind-address: "0.0.0.0"
+  # On a Prism server (prism.celestis.dev), every plugin with dashboard pages also gets an entry in
+  # Prism's own dashboard, with the same pages: one dashboard for everything. Those pages reach this
+  # one from the same machine, so keep it enabled; "127.0.0.1" above is enough for them.
+  # Read at startup.
+  in-prism-dashboard: true
   # How long a link from /xcore dashboard stays valid, in hours: 168 (a week) at most. A link that
   # never ends is not allowed any more: 0, or more than 168, counts as 168 and the console says so.
   session-ttl-hours: 24

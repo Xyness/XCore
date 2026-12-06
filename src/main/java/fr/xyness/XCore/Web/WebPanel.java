@@ -115,6 +115,23 @@ public class WebPanel {
 
     /** Dashboard UI strings for the active language, serialised once per (re)load. */
     private volatile String stringsJson = "{}";
+    /** The same strings, read by the server itself: the titles of the pages it puts in Prism's dashboard. */
+    private volatile JsonObject strings = new JsonObject();
+
+    /**
+     * The header that lets Prism's dashboard through the rate limit (2.2). Its frames reach XCore through
+     * one action, from this machine: every reader of Prism's dashboard would otherwise share the limit of
+     * the address 127.0.0.1. It holds a secret drawn at each start, never written anywhere.
+     */
+    public static final String BRIDGE_HEADER = "X-XCore-Bridge";
+    private final String bridgeSecret = newBridgeSecret();
+    private volatile Runnable modulesListener;
+    /**
+     * Sessions of Prism's dashboard (2.2): held in memory by the server, never written to disk nor listed with the
+     * browsers signed in here, their tokens never sent to a browser. Prism only lets those who manage the server
+     * reach them.
+     */
+    private final java.util.Map<String, Session> bridgeSessions = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * What the dashboard needs to know about the running server.
@@ -504,7 +521,9 @@ public class WebPanel {
      */
     private void refreshOwners() {
         java.util.Set<java.util.UUID> owners = new java.util.HashSet<>();
-        for (Session session : sessions.values()) {
+        java.util.List<Session> all = new java.util.ArrayList<>(sessions.values());
+        all.addAll(bridgeSessions.values());
+        for (Session session : all) {
             if (session.ownerId().isBlank()) continue;
             try {
                 owners.add(java.util.UUID.fromString(session.ownerId()));
@@ -539,11 +558,23 @@ public class WebPanel {
                 break;
             }
         }
-        if (!owns) return;
+        boolean ownsBridged = bridgeSessions.values().stream().anyMatch(session -> id.equals(session.ownerId()));
+        if (!owns && !ownsBridged) return;
 
         Access access = accessOf(player);
         long now = System.currentTimeMillis();
         boolean changed = false;
+        if (ownsBridged) {
+            // Prism's dashboard follows the same readings; nothing of it is written to disk.
+            if (!access.has(LOGIN_PERMISSION)) {
+                bridgeSessions.values().removeIf(session -> id.equals(session.ownerId()));
+            } else {
+                for (var entry : bridgeSessions.entrySet()) {
+                    if (id.equals(entry.getValue().ownerId())) bridgeSessions.replace(entry.getKey(), entry.getValue(), entry.getValue().with(access, now));
+                }
+            }
+        }
+        if (!owns) return;
         if (!access.has(LOGIN_PERMISSION)) {
             changed = sessions.values().removeIf(session -> id.equals(session.ownerId()));
             if (changed) {
@@ -577,6 +608,7 @@ public class WebPanel {
     public int revokeSessions(java.util.UUID playerId) {
         String id = playerId.toString();
         java.util.concurrent.atomic.AtomicInteger removed = new java.util.concurrent.atomic.AtomicInteger();
+        bridgeSessions.values().removeIf(session -> id.equals(session.ownerId()));
         sessions.values().removeIf(session -> {
             boolean match = id.equals(session.ownerId());
             if (match) removed.incrementAndGet();
@@ -601,6 +633,7 @@ public class WebPanel {
         org.bukkit.entity.Player online = Bukkit.getPlayerExact(name);
         String id = online != null ? online.getUniqueId().toString() : null;
         java.util.concurrent.atomic.AtomicInteger removed = new java.util.concurrent.atomic.AtomicInteger();
+        bridgeSessions.values().removeIf(session -> session.owner().equalsIgnoreCase(name) || (id != null && id.equals(session.ownerId())));
         sessions.values().removeIf(session -> {
             boolean match = session.owner().equalsIgnoreCase(name) || (id != null && id.equals(session.ownerId()));
             if (match) removed.incrementAndGet();
@@ -829,7 +862,114 @@ public class WebPanel {
             }
         }
 
+        strings = json;
         stringsJson = json.toString();
+    }
+
+    /** A string of the dashboard in the server's language, or the key itself, as the browser shows it. */
+    public String dashboardString(String key) {
+        JsonObject current = strings;
+        return current.has(key) && current.get(key).isJsonPrimitive() ? current.get(key).getAsString() : key;
+    }
+
+    /** The address this panel answers at from this machine. */
+    public String localUrl() {
+        String host = bindAddress == null || bindAddress.isBlank() || bindAddress.equals("0.0.0.0") || bindAddress.equals("::")
+                ? "127.0.0.1" : bindAddress;
+        return "http://" + (host.contains(":") ? "[" + host + "]" : host) + ":" + port;
+    }
+
+    /**
+     * A session for Prism's dashboard (2.2), kept in memory only. A player's carries their own permissions, read
+     * again while they play like any session's; away from the game it goes on from their last reading, for
+     * {@code offline-trust-hours}, or from whether they are an operator when there is none. Prism's console
+     * ({@code playerId} null), which is no player, may do what an operator may.
+     *
+     * @param playerId   The player reading Prism's dashboard, or {@code null} for its console.
+     * @param playerName Their name, the author of what they do.
+     * @return The token, or {@code null} when the player may not use the dashboard ({@value #LOGIN_PERMISSION}).
+     */
+    public String createBridgeSession(java.util.UUID playerId, String playerName) {
+        long now = System.currentTimeMillis();
+        String ownerId = playerId == null ? "" : playerId.toString();
+        String locale = "";
+        Access access;
+        long readAt = now;
+        if (playerId == null) {
+            access = new Access(java.util.Map.of(), true);
+        } else {
+            org.bukkit.entity.Player player = Bukkit.getPlayer(playerId);
+            if (player != null) {
+                access = accessOf(player);
+                try {
+                    if (player.locale() != null) locale = player.locale().toString().toLowerCase(java.util.Locale.ROOT);
+                } catch (Throwable ignored) {
+                    // The configured language.
+                }
+            } else {
+                Session last = null;
+                for (Session session : sessions.values()) {
+                    if (ownerId.equals(session.ownerId()) && (last == null || session.readAt() > last.readAt())) last = session;
+                }
+                for (Session session : bridgeSessions.values()) {
+                    if (ownerId.equals(session.ownerId()) && (last == null || session.readAt() > last.readAt())) last = session;
+                }
+                if (last != null) {
+                    access = last.access();
+                    readAt = last.readAt();
+                } else {
+                    access = new Access(java.util.Map.of(), isOperator(playerId));
+                }
+            }
+        }
+        if (!access.has(LOGIN_PERMISSION) || (playerId != null && now - readAt > offlineTrustMillis)) return null;
+
+        byte[] raw = new byte[32];
+        random.nextBytes(raw);
+        String plain = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+        bridgeSessions.values().removeIf(session -> session.expiresAt() < now);
+        bridgeSessions.put(hash(plain), new Session(playerId == null ? playerName + " (Prism)" : playerName, ownerId,
+                now + sessionHours * 3_600_000L, locale, access, readAt));
+        return plain;
+    }
+
+    /** Closes a session of {@link #createBridgeSession}, which the bridge has replaced. */
+    public void closeBridgeSession(String token) {
+        if (token != null && !token.isEmpty()) bridgeSessions.remove(hash(token));
+    }
+
+    /** The secret of {@link #BRIDGE_HEADER}. */
+    public String bridgeSecret() {
+        return bridgeSecret;
+    }
+
+    /** Told each time a module is registered or taken down (Prism's dashboard follows); {@code null} to stop. */
+    public void onModulesChanged(Runnable listener) {
+        this.modulesListener = listener;
+    }
+
+    private void modulesChanged() {
+        Runnable listener = modulesListener;
+        if (listener == null) return;
+        try {
+            listener.run();
+        } catch (Throwable failed) {
+            logger.sendWarning("Prism's dashboard could not follow the web modules: " + failed.getMessage());
+        }
+    }
+
+    private static String newBridgeSecret() {
+        byte[] raw = new byte[32];
+        new java.security.SecureRandom().nextBytes(raw);
+        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+    }
+
+    /** A request of Prism's dashboard on this machine, carrying this start's secret. */
+    private boolean fromBridge(HttpExchange exchange) {
+        var addr = exchange.getRemoteAddress();
+        if (addr == null || addr.getAddress() == null || !addr.getAddress().isLoopbackAddress()) return false;
+        String sent = exchange.getRequestHeaders().getFirst(BRIDGE_HEADER);
+        return sent != null && java.security.MessageDigest.isEqual(sent.getBytes(StandardCharsets.UTF_8), bridgeSecret.getBytes(StandardCharsets.UTF_8));
     }
 
     /**
@@ -1151,6 +1291,7 @@ public class WebPanel {
         rebuildRules();
         main.schedulerAdapter().runGlobalTask(this::refreshOwners);
         logger.sendInfo("Registered web module: <aqua>" + module.getName() + "</aqua>.");
+        modulesChanged();
     }
 
     /**
@@ -1248,6 +1389,7 @@ public class WebPanel {
         reloadStrings();
         rebuildRules();
         logger.sendDebug("Unregistered web module: " + module.getName() + ".");
+        modulesChanged();
     }
 
     // **************************************************************************
@@ -3164,9 +3306,17 @@ public class WebPanel {
         if (auth == null || !auth.startsWith("Bearer ")) return null;
         String presented = auth.substring(7);
         if (presented.isEmpty()) return null;
-        Session session = sessions.get(hash(presented));
-        if (session == null) return null;
+        String key = hash(presented);
+        Session session = sessions.get(key);
         long now = System.currentTimeMillis();
+        if (session == null) {
+            // Prism's dashboard: the same rules, but its console has no permissions to read again.
+            Session bridge = bridgeSessions.get(key);
+            if (bridge == null || bridge.expiresAt() < now) return null;
+            if (bridge.ownerId().isBlank()) return bridge;
+            if (now - bridge.readAt() > offlineTrustMillis) return null;
+            return bridge.access().has(LOGIN_PERMISSION) ? bridge : null;
+        }
         if (session.expiresAt() < now || now - session.readAt() > offlineTrustMillis) {
             pruneSessions();
             saveSessions();
@@ -3183,6 +3333,7 @@ public class WebPanel {
      * @throws IOException If an I/O error occurs.
      */
     public boolean rateLimit(HttpExchange exchange) throws IOException {
+        if (fromBridge(exchange)) return true;
         String ip = clientIp(exchange);
         if (!allow(requestHits, ip, REQUEST_LIMIT)) {
             sendJson(exchange, 429, "{\"error\":\"Rate limit exceeded\"}");

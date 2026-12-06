@@ -171,6 +171,8 @@ public class XCore extends JavaPlugin {
     private boolean dataConfigDirty;
     private Object redisHealthTask;
     private WebPanel webPanel;
+    /** XCore's pages in Prism's dashboard, on Prism (2.2). Typed as Object: the class names Prism's API. */
+    private Object prismBridge;
     private CoinsManager coinsManager;
     private long startTimeMillis;
     private FileConfiguration addonsConfig;
@@ -287,6 +289,19 @@ public class XCore extends JavaPlugin {
      * <p>The two files the previous dashboard was made of are removed when the jar no longer
      * carries them, so nothing stale is left for the panel to serve.</p>
      */
+    /**
+     * Whether the server is Prism, with its dashboard's API. Checked here, by name: the bridge's class
+     * names that API, and must never load on another server.
+     */
+    private static boolean onPrism() {
+        try {
+            Class.forName("io.prismmc.prism.dashboard.Dashboard");
+            return true;
+        } catch (ClassNotFoundException | LinkageError notPrism) {
+            return false;
+        }
+    }
+
     private void extractDashboard() {
         java.util.Set<String> shipped = new java.util.HashSet<>();
         try (java.util.jar.JarFile jar = new java.util.jar.JarFile(getFile())) {
@@ -672,6 +687,18 @@ public class XCore extends JavaPlugin {
                 logger.sendError("Failed to start web dashboard: " + e.getMessage());
                 webPanel = null;
             }
+            // On Prism, the plugins' pages also go in Prism's own dashboard (2.2)
+            if (webPanel != null && config.getBoolean("web-dashboard.in-prism-dashboard", true) && onPrism()) {
+                try {
+                    fr.xyness.XCore.Web.PrismBridge bridge = new fr.xyness.XCore.Web.PrismBridge(this, webPanel);
+                    bridge.start();
+                    prismBridge = bridge;
+                    logger.sendInfo("The dashboard's pages are also in Prism's dashboard.");
+                } catch (Throwable failed) {
+                    prismBridge = null;
+                    logger.sendWarning("Could not put the dashboard's pages in Prism's dashboard: " + failed.getMessage());
+                }
+            }
         }
 
         // ---- Economy (requires Vault) ----
@@ -1015,6 +1042,10 @@ public class XCore extends JavaPlugin {
         if (discordNotifier != null) discordNotifier.stop();
 
         // Stop web dashboard
+        if (prismBridge != null) {
+            try { ((fr.xyness.XCore.Web.PrismBridge) prismBridge).stop(); } catch (Throwable ignored) {}
+            prismBridge = null;
+        }
         if (webPanel != null) webPanel.stop();
 
         // Stop cross-server sync and health check
