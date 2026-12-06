@@ -1975,7 +1975,11 @@ public class WebPanel {
         if (!rateLimit(exchange)) return;
         Session session = authenticated(exchange);
         if (session == null) return;
+        sendJson(exchange, 200, modulesOf(session).toString());
+    }
 
+    /** The modules and pages a session may open, each page with what the browser builds it from. */
+    private JsonArray modulesOf(Session session) {
         // Read again here, so a module whose pages changed since it registered is judged by the
         // pages it now has.
         rebuildRules();
@@ -2010,8 +2014,7 @@ public class WebPanel {
             obj.add("pages", pages);
             arr.add(obj);
         }
-
-        sendJson(exchange, 200, arr.toString());
+        return arr;
     }
 
     /**
@@ -2190,6 +2193,20 @@ public class WebPanel {
      * @return The image, or {@code null} when it is not there yet, there is none, or the queue is full.
      */
     private byte[] awaitAsset(String key, java.util.function.Supplier<byte[]> fetch) {
+        java.util.concurrent.CompletableFuture<byte[]> pending = startAsset(key, fetch);
+        if (pending == null) return null;
+        try {
+            return pending.get(ASSET_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException e) {
+            return null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
+    }
+
+    /** Starts fetching an asset, or joins the fetch already under way; null when the pool is full or gone. */
+    private java.util.concurrent.CompletableFuture<byte[]> startAsset(String key, java.util.function.Supplier<byte[]> fetch) {
         java.util.concurrent.ThreadPoolExecutor executor = assetExecutor;
         if (executor == null) return null;
         java.util.concurrent.CompletableFuture<byte[]> created = new java.util.concurrent.CompletableFuture<>();
@@ -2211,14 +2228,7 @@ public class WebPanel {
                 return null;
             }
         }
-        try {
-            return pending.get(ASSET_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
-        } catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException e) {
-            return null;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return null;
-        }
+        return pending;
     }
 
     /**
@@ -2522,8 +2532,26 @@ public class WebPanel {
                 ? session.locale().replace('-', '_')
                 : null;
 
+        if (locale == null) locale = serverLocale();
+        if (!locale.matches("[a-z]{2,3}_[a-z]{2,3}")) locale = "en_us";
+        String json = minecraftLang(locale);
+
+        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+        // Short on purpose: this file changes when the server changes Minecraft version and when
+        // the reader changes language. Cached for a week, a dashboard kept showing the previous
+        // version's names long after the server had moved on — served from memory, so cheap.
+        exchange.getResponseHeaders().set("Cache-Control", "public, max-age=300");
+        byte[] data = json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        exchange.sendResponseHeaders(200, data.length);
+        try (OutputStream os = exchange.getResponseBody()) {
+            os.write(data);
+        }
+    }
+
+    /** The game language of the server's own language setting. */
+    private String serverLocale() {
         String code = main.getLanguage() == null ? "en" : main.getLanguage().toLowerCase(java.util.Locale.ROOT);
-        if (locale == null) locale = switch (code) {
+        return switch (code) {
             case "fr" -> "fr_fr";
             case "es" -> "es_es";
             case "de" -> "de_de";
@@ -2534,9 +2562,10 @@ public class WebPanel {
             case "ru" -> "ru_ru";
             default -> "en_us";
         };
+    }
 
-        if (!locale.matches("[a-z]{2,3}_[a-z]{2,3}")) locale = "en_us";
-
+    /** Minecraft's language file for a locale, read once from the mirror; "{}" while it cannot be had. */
+    private String minecraftLang(String locale) {
         String json = minecraftLangCache.get(locale);
         if (json == null) {
             Long missedUntil = minecraftLangMisses.get(locale);
@@ -2553,17 +2582,7 @@ public class WebPanel {
             }
             if (json == null) json = "{}";
         }
-
-        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
-        // Short on purpose: this file changes when the server changes Minecraft version and when
-        // the reader changes language. Cached for a week, a dashboard kept showing the previous
-        // version's names long after the server had moved on — served from memory, so cheap.
-        exchange.getResponseHeaders().set("Cache-Control", "public, max-age=300");
-        byte[] data = json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        exchange.sendResponseHeaders(200, data.length);
-        try (OutputStream os = exchange.getResponseBody()) {
-            os.write(data);
-        }
+        return json;
     }
 
     /** The game languages the mirror did not give, until when they are not asked for again. */
@@ -2783,7 +2802,12 @@ public class WebPanel {
         if (handlePreflight(exchange)) return;
         if (!rateLimit(exchange)) return;
         if (authenticated(exchange) == null) return;
+        exchange.getResponseHeaders().set("Cache-Control", "private, max-age=300");
+        sendJson(exchange, 200, itemsText());
+    }
 
+    /** Every item a reader can pick, with the key of its name: built once. */
+    private String itemsText() {
         String json = itemsJson;
         if (json == null) {
             JsonArray items = new JsonArray();
@@ -2810,8 +2834,7 @@ public class WebPanel {
             json = out.toString();
             itemsJson = json;
         }
-        exchange.getResponseHeaders().set("Cache-Control", "private, max-age=300");
-        sendJson(exchange, 200, json);
+        return json;
     }
 
     /**
@@ -3661,5 +3684,110 @@ public class WebPanel {
         // The licences shipped beside the fonts and the icons, readable in a browser.
         if (path.endsWith(".txt")) return "text/plain; charset=UTF-8";
         return "application/octet-stream";
+    }
+
+    // **************************************************************************
+    // *     What Prism's dashboard draws XCore's pages with (2.3)              *
+    // **************************************************************************
+    //
+    // Read here, in the server, rather than over HTTP: the pages a session may open and what it may
+    // not, the dashboard's strings, the game's names and items, and the icons. A module's own data
+    // and its actions still go through its routes, with their own checks.
+
+    /** A session of Prism's dashboard, or null once it is gone or no longer allowed. */
+    private Session bridgeSession(String token) {
+        if (token == null || token.isEmpty()) return null;
+        Session session = bridgeSessions.get(hash(token));
+        long now = System.currentTimeMillis();
+        if (session == null || session.expiresAt() < now) return null;
+        if (session.ownerId().isBlank()) return session;
+        if (now - session.readAt() > offlineTrustMillis) return null;
+        return session.access().has(LOGIN_PERMISSION) ? session : null;
+    }
+
+    /** The modules and pages a session of Prism's dashboard may open, as /api/modules lists them; null without it. */
+    JsonArray modulesFor(String token) {
+        Session session = bridgeSession(token);
+        return session == null ? null : modulesOf(session);
+    }
+
+    /** What a session of Prism's dashboard may and may not open, as /api/auth says it; null without it. */
+    JsonObject describeFor(String token) {
+        Session session = bridgeSession(token);
+        return session == null ? null : describe(session);
+    }
+
+    /** The dashboard's strings, as /api/lang serves them. */
+    JsonObject dashboardStrings() {
+        return strings;
+    }
+
+    /** Minecraft's names in the server's language, parsed once. */
+    private final java.util.Map<String, JsonObject> minecraftNames = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Minecraft's names in the server's language: read from the mirror the first time, a few seconds at most. */
+    JsonObject minecraftNames() {
+        String locale = serverLocale();
+        JsonObject known = minecraftNames.get(locale);
+        if (known != null) return known;
+        String json = minecraftLang(locale);
+        JsonObject names;
+        try {
+            names = com.google.gson.JsonParser.parseString(json).getAsJsonObject();
+        } catch (RuntimeException unreadable) {
+            names = new JsonObject();
+        }
+        // An empty answer is the mirror being away: not kept, so a later page asks again.
+        if (names.size() > 0) minecraftNames.put(locale, names);
+        return names;
+    }
+
+    /** Set while Minecraft's names are being read for Prism's dashboard, so they are asked for once at a time. */
+    private final java.util.concurrent.atomic.AtomicBoolean namesAsked = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * Minecraft's names in the server's language without waiting: none until they arrive, asked for in the
+     * background meanwhile. A page drawn before then shows the materials' own names.
+     */
+    JsonObject minecraftNamesNow() {
+        JsonObject known = minecraftNames.get(serverLocale());
+        if (known != null) return known;
+        if (namesAsked.compareAndSet(false, true)) {
+            java.util.concurrent.CompletableFuture.runAsync(() -> {
+                try {
+                    minecraftNames();
+                } finally {
+                    namesAsked.set(false);
+                }
+            });
+        }
+        return new JsonObject();
+    }
+
+    /** Every item a reader can pick, with the key of its name, as /api/items lists them. */
+    JsonArray itemList() {
+        try {
+            return com.google.gson.JsonParser.parseString(itemsText()).getAsJsonObject().getAsJsonArray("items");
+        } catch (RuntimeException unreadable) {
+            return new JsonArray();
+        }
+    }
+
+    /**
+     * An item's icon, without waiting: the one drawn already, or none while it is being drawn (the drawing is
+     * started then). Prism's dashboard asks again a moment later.
+     */
+    byte[] spriteNow(String name) {
+        String material = name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
+        if (material.endsWith(".png")) material = material.substring(0, material.length() - 4);
+        if (!material.matches("[a-z0-9_]{1,64}")) return null;
+        org.bukkit.Material known = org.bukkit.Material.matchMaterial(material);
+        if (known == null || !known.isItem()) return null;
+        byte[] data = spriteCache.get(material);
+        if (data != null) return data;
+        if (missed(spriteMisses, material) || System.currentTimeMillis() < spritesOfflineUntil) return null;
+        String id = material;
+        startAsset("sprite:" + id, () -> fetchSprite(id));
+        return null;
     }
 }

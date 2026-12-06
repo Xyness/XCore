@@ -1,11 +1,13 @@
 package fr.xyness.XCore.Web;
 
 import fr.xyness.XCore.XCore;
+import io.prismmc.prism.dashboard.Action;
 import io.prismmc.prism.dashboard.ActionContext;
 import io.prismmc.prism.dashboard.Dashboard;
 import io.prismmc.prism.dashboard.Execution;
 import io.prismmc.prism.dashboard.Extension;
 import io.prismmc.prism.dashboard.Result;
+import io.prismmc.prism.dashboard.View;
 import io.prismmc.prism.dashboard.Viewer;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -17,6 +19,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -29,19 +32,23 @@ import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 
 /**
- * XCore's dashboard inside Prism's (2.2): on a Prism server, each plugin with dashboard pages gets an
- * entry of its own in Prism's sidebar, and each page is XCore's own, drawn by XCore's own scripts in a
- * frame of Prism's dashboard. Nothing changes for the plugins: their pages and routes are the ones
- * XCore's dashboard serves.
+ * XCore's dashboard inside Prism's: on a Prism server, each plugin with dashboard pages gets an entry of
+ * its own in Prism's sidebar. Nothing changes for the plugins: their pages and routes are the ones XCore's
+ * dashboard serves.
  *
- * <p>The frame reaches XCore through one action, {@code xcore}: the request it would have sent to
- * XCore's dashboard is sent to it here, on this machine, with a session XCore opens for the person
- * reading Prism's dashboard. A player's XCore permissions therefore apply, as in XCore's own dashboard;
- * Prism's console, which is no player, may do what an operator may. Prism shows these pages only to
- * those who may manage the server.</p>
+ * <p>Since 2.3, on a Prism whose dashboard API is 1.3 or later, Prism draws the tables and the pages of
+ * figures itself, with its own blocks ({@link PrismPages}). The configuration editors and XShop's grid,
+ * and every page on an older Prism, are XCore's own, drawn by XCore's scripts in a frame of Prism's
+ * dashboard (2.2). The frame reaches XCore through two actions: {@code xcore} for what only reads, kept out
+ * of Prism's console, and {@code xcore-edit} for what changes something. The request it would have sent to
+ * XCore's dashboard is sent to it here, on this machine, with a session XCore opens for the person reading
+ * Prism's dashboard.</p>
  *
- * <p>This is the only class of XCore that names Prism's API: it is loaded on Prism alone, once
- * XCore checked by name that the API is there.</p>
+ * <p>Either way a player's XCore permissions apply, as in XCore's own dashboard; Prism's console, which is
+ * no player, may do what an operator may. Prism shows these pages only to those who may manage the server.</p>
+ *
+ * <p>This class and {@link PrismPages} are the only ones of XCore that name Prism's API: they are loaded
+ * on Prism alone, once XCore checked by name that the API is there.</p>
  */
 public final class PrismBridge {
 
@@ -59,11 +66,34 @@ public final class PrismBridge {
     private final Map<String, String[]> sessions = new ConcurrentHashMap<>();
     /** Prism's page ids (lower case, 32 characters at most) and the module and page of XCore each one shows. */
     private final Map<String, String[]> pages = new ConcurrentHashMap<>();
+    /** The title each of those pages has in Prism's sidebar. */
+    private final Map<String, String> titles = new ConcurrentHashMap<>();
+    /** What draws the tables and the figures, on a Prism that has the blocks for them; null on an older one. */
+    private final PrismPages drawn;
 
     public PrismBridge(XCore core, WebPanel panel) {
         this.core = core;
         this.panel = panel;
         this.assets = core.getDataFolder().toPath().resolve("web");
+        this.drawn = drawsPages() ? new PrismPages(core, panel, this) : null;
+    }
+
+    /**
+     * Whether this Prism's dashboard draws what XCore's pages need: paged tables, dialogs with their own heading,
+     * files made on demand (its API 1.3). Asked of the API the server runs, not of the one XCore was built with.
+     */
+    private static boolean drawsPages() {
+        try {
+            View.Table.class.getMethod("paging", int.class, int.class);
+            View.Form.class.getMethod("title", String.class);
+            View.Field.class.getMethod("search", String.class);
+            for (java.lang.reflect.Method method : Extension.class.getMethods()) {
+                if (method.getName().equals("files")) return true;
+            }
+            return false;
+        } catch (NoSuchMethodException | LinkageError older) {
+            return false;
+        }
     }
 
     /** Puts every module in Prism's dashboard now, and again each time one comes or goes. */
@@ -83,6 +113,7 @@ public final class PrismBridge {
             }
         }
         extensions.clear();
+        for (String[] session : sessions.values()) panel.closeBridgeSession(session[0]);
         sessions.clear();
     }
 
@@ -103,6 +134,7 @@ public final class PrismBridge {
             extensions.remove(entry.getKey());
         }
         pages.clear();
+        titles.clear();
         for (Map.Entry<Plugin, List<WebModule>> entry : byOwner.entrySet()) {
             try {
                 extensions.put(entry.getKey().getName(), register(entry.getKey(), entry.getValue()));
@@ -123,15 +155,41 @@ public final class PrismBridge {
         } catch (NoSuchMethodError | AbstractMethodError olderPrism) {
             // listed with the other extensions
         }
+        // the actions the buttons of drawn pages send, named after what each does
+        Set<String> actions = new LinkedHashSet<>();
         for (WebModule module : modules) {
             for (WebPage page : module.getPages()) {
                 String id = pageId(module.getName(), page.path());
                 pages.put(id, new String[]{module.getName(), page.path()});
                 String title = panel.dashboardString(page.name());
-                extension.page(id, setup -> setup.title(modules.size() > 1 ? module.getName() + " · " + title : title).view("prism.html"));
+                String shown = modules.size() > 1 ? module.getName() + " · " + title : title;
+                titles.put(id, shown);
+                com.google.gson.JsonObject spec = page.spec() == null ? null : page.spec().toJson();
+                String type = spec == null || !spec.has("type") ? "" : spec.get("type").getAsString();
+                if (drawn != null && (type.equals("table") || type.equals("stats"))) {
+                    String name = module.getName();
+                    String path = page.path();
+                    extension.page(id, setup -> {
+                        setup.title(shown).on(Execution.ASYNC).render((view, viewer) -> drawn.render(view, viewer, name, path));
+                        // figures move: a page of them is drawn again while someone reads it
+                        if (type.equals("stats")) setup.refreshEvery(Duration.ofSeconds(30));
+                    });
+                    actions.addAll(PrismPages.actionIds(spec));
+                } else {
+                    extension.page(id, setup -> setup.title(shown).view("prism.html"));
+                }
             }
         }
-        extension.action("xcore", this::call).on(Execution.ASYNC);
+        if (drawn != null) {
+            extension.files(PrismPages.SPRITES, drawn::sprite);
+            extension.page(PrismPages.CHART_PAGE, setup -> setup.title(owner.getName()).hidden().on(Execution.ASYNC).render(drawn::chart));
+            for (String action : actions) extension.action(action, drawn::act).on(Execution.ASYNC);
+            extension.action(PrismPages.ITEMS, drawn::items).on(Execution.ASYNC).log(false);
+        }
+        Action reads = extension.action("xcore", context -> call(context, false)).on(Execution.ASYNC);
+        // what only reads stays out of Prism's console: a page of XCore's asks for a dozen things as it opens
+        if (drawn != null) reads.log(false);
+        extension.action("xcore-edit", context -> call(context, true)).on(Execution.ASYNC);
         return extension;
     }
 
@@ -158,10 +216,29 @@ public final class PrismBridge {
         return "plug";
     }
 
-    /** The {@code xcore} action: one request of XCore's scripts, sent to XCore's own dashboard on this machine. */
-    private Result call(ActionContext context) {
+    /** The id of the page that shows a module's page, or null. */
+    String pageIdOf(String module, String path) {
+        for (Map.Entry<String, String[]> entry : pages.entrySet()) {
+            if (entry.getValue()[0].equalsIgnoreCase(module) && entry.getValue()[1].equals(path)) return entry.getKey();
+        }
+        return null;
+    }
+
+    /** The title a page has in Prism's sidebar. */
+    String pageTitleOf(String id) {
+        return titles.getOrDefault(id, id);
+    }
+
+    /**
+     * The frame's actions: one request of XCore's scripts, sent to XCore's own dashboard on this machine.
+     * {@code xcore} takes what only reads, {@code xcore-edit} what changes something, so each is logged or not.
+     */
+    private Result call(ActionContext context, boolean edits) {
         String method = context.string("method", "GET").toUpperCase(Locale.ROOT);
         String path = context.string("path", "");
+        if (edits == method.equals("GET")) {
+            return Result.error("Not a request this action sends").refresh(false);
+        }
         if (path.equals("/xcore/page")) {
             // the frame asks which of XCore's pages it shows, and how the others are named in Prism
             String[] shown = pages.get(context.page());
@@ -179,12 +256,12 @@ public final class PrismBridge {
         try {
             String body = context.string("body", "");
             String token = session(context.viewer(), false);
-            if (token == null) return refused(context.viewer());
+            if (token == null) return Result.error(refusal(context.viewer())).refresh(false);
             HttpResponse<byte[]> response = send(token, method, path, body);
             if (response.statusCode() == 401) {
                 // The session ran out or was revoked: a new one, once.
                 token = session(context.viewer(), true);
-                if (token == null) return refused(context.viewer());
+                if (token == null) return Result.error(refusal(context.viewer())).refresh(false);
                 response = send(token, method, path, body);
             }
             Map<String, Object> data = new LinkedHashMap<>();
@@ -203,14 +280,14 @@ public final class PrismBridge {
         }
     }
 
-    /** Someone Prism lets in, but whom XCore's permissions keep out of its dashboard. */
-    private static Result refused(Viewer viewer) {
-        return Result.error("fr".equals(viewer.language())
+    /** What someone Prism lets in, but whom XCore's permissions keep out of its dashboard, is told. */
+    static String refusal(Viewer viewer) {
+        return "fr".equals(viewer.language())
             ? "Les pages de XCore demandent la permission " + WebPanel.LOGIN_PERMISSION + "."
-            : "XCore's pages need the " + WebPanel.LOGIN_PERMISSION + " permission.").refresh(false);
+            : "XCore's pages need the " + WebPanel.LOGIN_PERMISSION + " permission.";
     }
 
-    private HttpResponse<byte[]> send(String token, String method, String path, String body) throws Exception {
+    HttpResponse<byte[]> send(String token, String method, String path, String body) throws Exception {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(panel.localUrl() + path))
             .timeout(Duration.ofSeconds(30))
             .header("Authorization", "Bearer " + token)
@@ -227,7 +304,7 @@ public final class PrismBridge {
      * XCore's session for the person reading Prism's dashboard, by their name: opened once, reused for hours, or
      * {@code null} when XCore's permissions keep them out.
      */
-    private String session(Viewer viewer, boolean fresh) {
+    String session(Viewer viewer, boolean fresh) {
         String name = viewer.name();
         boolean console = console(viewer);
         String key = console ? "\u0000console" : name.toLowerCase(Locale.ROOT);

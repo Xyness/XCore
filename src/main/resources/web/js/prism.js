@@ -1,10 +1,12 @@
-// One page of XCore's dashboard inside Prism's (2.2). Prism draws this file in a frame of its dashboard
-// and gives it window.prism; XCore's own scripts then draw the page as they do in XCore's dashboard.
+// One page of XCore's dashboard inside Prism's. Since 2.3 Prism draws the tables and the figures itself;
+// the configuration and XShop's grid are still XCore's own pages, in a frame of Prism's dashboard: Prism
+// draws this file there and gives it window.prism, and XCore's scripts draw the page as in XCore's dashboard.
 //
 // The frame runs in an origin of its own: it cannot reach XCore's dashboard nor hold its session. Every
-// request of XCore's scripts (fetch to /api/...) therefore goes through the plugin's "xcore" action,
-// which sends it to XCore's dashboard from the server, with a session for whoever reads Prism's
-// dashboard. Pictures asked by <img src="/api/..."> (item icons, heads) are fetched the same way.
+// request of XCore's scripts (fetch to /api/...) therefore goes through one of the plugin's actions, which
+// sends it to XCore's dashboard from the server, with a session for whoever reads Prism's dashboard:
+// "xcore" for what only reads, kept out of Prism's console, "xcore-edit" for what changes something,
+// written there. Pictures asked by <img src="/api/..."> (item icons, heads) are fetched the same way.
 //
 // Prism sizes the frame to its page: the frame never scrolls, the dashboard around it does. What XCore
 // floats over a page would sit in the middle or at the foot of a frame taller than the screen, so toasts
@@ -22,7 +24,7 @@ function bytesOf(base64) {
 async function viaPrism(path, init) {
   const method = (init && init.method) || "GET";
   const body = init && typeof init.body === "string" ? init.body : "";
-  const answer = await window.prism.call("xcore", { method, path, body });
+  const answer = await window.prism.call(method.toUpperCase() === "GET" ? "xcore" : "xcore-edit", { method, path, body });
   const data = (answer && answer.data) || {};
   if (!answer || !answer.ok) {
     return new Response(JSON.stringify({ error: (answer && answer.message) || "XCore did not answer" }), {
