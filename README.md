@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Xyness/XCore/releases"><img src="https://img.shields.io/badge/version-2.1.1-4fb3a0?style=flat-square&labelColor=24292f" alt="Version 2.1.1"></a>
+  <a href="https://github.com/Xyness/XCore/releases"><img src="https://img.shields.io/badge/version-2.2-4fb3a0?style=flat-square&labelColor=24292f" alt="Version 2.2"></a>
   <img src="https://img.shields.io/badge/Paper-1.21.1%2B-57606a?style=flat-square&labelColor=24292f" alt="Paper 1.21.1+">
   <img src="https://img.shields.io/badge/Folia-supported-57606a?style=flat-square&labelColor=24292f" alt="Folia supported">
   <img src="https://img.shields.io/badge/Java-21%2B-57606a?style=flat-square&labelColor=24292f" alt="Java 21+">
@@ -51,11 +51,13 @@ Your server gets more than the plugins' groundwork, though: an economy every Vau
 
 Type `/xcore dashboard` in game and you get a link. Click it and you are in, signed in as yourself: there is no password to set and no token to copy. Each plugin brings its own pages: XBans its sanctions and reports, XAuctionHouse its listings and sales history, XLogin its accounts and sessions, XAntiLag its performance charts, XShop its shops laid out as in game. They sit next to XCore's own players list and balances.
 
-Version 2.0 rebuilt it from scratch, with the look of celestis.dev in a light and a dark theme. The overview opens on a block of glass that turns a quarter as you scroll, with a live figure on each face: players online, TPS, memory, plugins. On a phone, tables become cards and the sidebar becomes a sheet. A first visit downloads about 200 KB and later ones about 20 KB, and nothing comes from the internet: fonts, item icons and player faces are all served by your own server.
+Version 2.0 rebuilt it from scratch, and 2.2 gave it the look of celestis.dev and of Prism's dashboard: dark, violet, each plugin in its own colour. The overview opens on a block that turns a quarter as you scroll, with a live figure on each face: players online, TPS, memory, plugins. On a phone, tables become cards and the sidebar becomes a sheet. A first visit downloads about 200 KB and later ones about 20 KB, and nothing comes from the internet: fonts, item icons and player faces are all served by your own server.
 
 Since 2.1 every item has its icon as the inventory shows it, a stair as a stair and a chest as a chest, drawn by your server from the game's own models the first time it is shown and kept on disk. Forms have number, switch, list, currency and item fields, the last with a search by name and the icons; a table can edit a row in place; and a page can show a container as a grid of slots, which is how XShop lays its shops out.
 
 Each member of staff sees and does only what their in-game permissions allow, and the server checks them on every request. Give a moderator `xcore.dashboard` and `xcore.dashboard.xbans`, and they work on the XBans pages with the XBans permissions they already have: without `xbans.ban`, there is no ban button. Ops keep everything. The nodes are listed under [Dashboard permissions](#dashboard-permissions).
+
+**On a [Prism](https://prism.celestis.dev) server**, since 2.2, the same pages also open in Prism's own dashboard, under XCore in its sidebar: one entry per plugin, each page drawn by XCore as here. Those who may manage the server in Prism see them, and what each one may do there is still decided by their XCore permissions. XCore's own dashboard stays where it is; `in-prism-dashboard: false` in the `web-dashboard` section keeps the pages out of Prism's.
 
 > [!IMPORTANT]
 > The dashboard speaks plain HTTP, on port 8085 by default. Before you open it to the internet, put it behind a reverse proxy with HTTPS (nginx, Caddy) and set `bind-address: "127.0.0.1"`, so the proxy is the only way in.
@@ -96,7 +98,7 @@ More on the [dashboard settings](https://celestis.dev/plugins/xcore/wiki/configu
 
 XCore needs Paper 1.21.1 or newer, or Folia, and Java 21 or newer. Vault and PlaceholderAPI are optional: Vault shows the economy to other plugins, PlaceholderAPI serves the placeholders.
 
-1. **Put `XCore-2.1.1.jar` in `plugins/`.** It is on the [releases](https://github.com/Xyness/XCore/releases) page; the plugins that run on it go in `plugins/` too.
+1. **Put `XCore-2.2.jar` in `plugins/`.** It is on the [releases](https://github.com/Xyness/XCore/releases) page; the plugins that run on it go in `plugins/` too.
 2. **Start the server.** XCore writes `plugins/XCore/config.yml`, and each plugin its own `config.yml` in `plugins/<name>/`. On a single server, SQLite needs nothing more.
 3. **Run `/xcore dashboard`** and open the link. For a network, set MySQL or PostgreSQL and `cross-server` in [`config.yml`](#configuration) first, then restart.
 
@@ -108,7 +110,7 @@ XCore needs Paper 1.21.1 or newer, or Folia, and Java 21 or newer. Vault and Pla
 In 1.x the four plugins were addons, loaded by XCore from `plugins/XCore/addons/`. In 2.0 each one is a Paper plugin of its own, and each needs XCore 2.0. The database does not change: same tables, nothing to migrate.
 
 1. Stop the server.
-2. In `plugins/`, replace `XCore-1.x.jar` with `XCore-2.1.1.jar`. XCore always comes first, in this same stop.
+2. In `plugins/`, replace `XCore-1.x.jar` with `XCore-2.2.jar`. XCore always comes first, in this same stop.
 3. Put the 2.0 jar of each plugin in `plugins/`, and delete its old jar from `plugins/XCore/addons/`.
 4. Start the server.
 
@@ -469,7 +471,7 @@ repositories {
     maven { url 'https://jitpack.io' }
 }
 dependencies {
-    compileOnly 'com.github.Xyness:XCore:2.1.1'
+    compileOnly 'com.github.Xyness:XCore:2.2'
 }
 ```
 
@@ -490,7 +492,7 @@ dependencies {
     <dependency>
         <groupId>com.github.Xyness</groupId>
         <artifactId>XCore</artifactId>
-        <version>2.1.1</version>
+        <version>2.2</version>
         <scope>provided</scope>
     </dependency>
 </dependencies>
