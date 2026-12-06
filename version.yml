@@ -1,11 +1,11 @@
 # Version
-version: 2.2
+version: 2.3
 
 # Update date
 date: 06/12/2026
 
 # Update notes
 update-notes:
-- "The dashboard takes the look of celestis.dev and of Prism: dark, violet, each plugin in its own colour"
-- "On a Prism server, the pages of XCore and its plugins also open in Prism's dashboard, under XCore in its sidebar, with the same permissions"
-- "web-dashboard.in-prism-dashboard: false keeps them out of Prism's dashboard"
+- "On a Prism server, Prism's dashboard draws the tables and figures of XCore and its plugins itself, in its own look: search, filters, pages, row buttons, forms in dialogs, item picker, charts, exports"
+- "The configuration and XShop's grid stay XCore's own pages there; Prism's console only logs what changes something"
+- "Needs Prism Experimental 1.0 Build #2 or later; an older Prism shows every page in a frame, as in 2.2"
