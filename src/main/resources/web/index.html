@@ -4,8 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark light">
-  <meta name="theme-color" content="#0d1017" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#faf8f3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b0b11">
   <meta name="robots" content="noindex, nofollow">
   <meta name="referrer" content="no-referrer">
   <title>XCore</title>
@@ -20,17 +19,8 @@
   <script>
     (function () {
       var root = document.documentElement;
-      var stored = null;
-      try { stored = localStorage.getItem("xcore-theme"); } catch (e) {}
-      var light = window.matchMedia("(prefers-color-scheme: light)");
-      var apply = function () {
-        root.setAttribute("data-theme", stored === "light" || stored === "dark" ? stored : light.matches ? "light" : "dark");
-      };
-      apply();
-      if (light.addEventListener) light.addEventListener("change", function () {
-        try { stored = localStorage.getItem("xcore-theme"); } catch (e) {}
-        if (!stored) apply();
-      });
+      // one theme, the dark one, as on celestis.dev
+      root.setAttribute("data-theme", "dark");
 
       // Links carry the token in the fragment, which no server and no access log ever sees;
       // ?token= is still read, from links made by older versions.

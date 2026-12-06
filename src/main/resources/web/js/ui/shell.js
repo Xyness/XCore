@@ -15,7 +15,6 @@ import { canSeePlayers, signedInAs } from "../lib/access.js";
 import { face } from "./table.js";
 
 const GROUPS_KEY = "xcore_open_groups";
-const THEME_KEY = "xcore-theme";
 
 function openGroups() {
   try {
@@ -34,32 +33,6 @@ function rememberGroup(name, open) {
   } catch {
     // Not remembered: it still works for this visit.
   }
-}
-
-/** Switches between light and dark, and remembers it; the system decides until then. */
-export function toggleTheme() {
-  const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
-  document.documentElement.dataset.theme = next;
-  try {
-    localStorage.setItem(THEME_KEY, next);
-  } catch {
-    // The choice lasts as long as the page.
-  }
-}
-
-function themeButton(extraClass = "") {
-  return h(
-    "button",
-    {
-      class: `btn btn-icon glass glass-set ${extraClass}`.trim(),
-      type: "button",
-      "aria-label": t("theme-toggle"),
-      title: t("theme-toggle"),
-      onclick: toggleTheme,
-    },
-    h("span", { class: "when-dark" }, icon("sun")),
-    h("span", { class: "when-light" }, icon("moon"))
-  );
 }
 
 /**
@@ -106,7 +79,7 @@ export function mountShell(root, onLogout) {
       close
     ),
     nav,
-    h("div", { class: "sidebar-foot" }, foot, themeButton("btn-sm"))
+    h("div", { class: "sidebar-foot" }, foot)
   );
 
   const menuButton = h(
@@ -324,4 +297,3 @@ export function mountShell(root, onLogout) {
   };
 }
 
-export { themeButton };

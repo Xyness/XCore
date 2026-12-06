@@ -132,6 +132,8 @@ let refracts = null;
 
 /** Whether this browser applies an SVG filter to a backdrop: Chromium does. */
 function canRefract() {
+  // Since 2.2 the design is flat, as on celestis.dev and in Prism's dashboard: no lens anywhere.
+  refracts = false;
   if (refracts === null) {
     const brands = (navigator.userAgentData && navigator.userAgentData.brands) || [];
     refracts =

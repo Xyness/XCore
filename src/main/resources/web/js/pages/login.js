@@ -8,7 +8,6 @@ import { h, icon, brandMark, swap } from "../lib/dom.js";
 import { attachLens } from "../lib/glass.js";
 import { get, token, ApiError } from "../lib/api.js";
 import { t } from "../lib/i18n.js";
-import { themeButton } from "../ui/shell.js";
 
 /** The hint names the command; it reads better set as code wherever the translation keeps it. */
 function hint() {
@@ -95,7 +94,6 @@ export function renderLogin(root, { message = "", onSuccess }) {
     h(
       "div",
       { class: "login" },
-      h("div", { class: "login-corner" }, themeButton()),
       card
     )
   );

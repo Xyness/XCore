@@ -80,16 +80,19 @@ export function icon(name, className = "") {
 
 /** The Celestis mark: an isometric block, drawn rather than filled — the site's logo. */
 export function brandMark(className = "") {
+  // Celestis' cube, as on celestis.dev: six facets from violet to cyan, white hairlines
   const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "1.6");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("viewBox", "0 0 256 256");
   svg.setAttribute("aria-hidden", "true");
   if (className) svg.setAttribute("class", className);
-  svg.innerHTML = '<path d="M12 2.4 20.3 7v10L12 21.6 3.7 17V7z"/><path d="M3.7 7 12 11.7 20.3 7"/><path d="M12 11.7v9.9"/>';
+  svg.innerHTML = [
+    ["128,12 228.5,70 27.5,70", "#c9a6ff"],
+    ["27.5,70 228.5,70 128,128", "#a17bff"],
+    ["27.5,70 128,128 27.5,186", "#8f6dff"],
+    ["27.5,186 128,128 128,244", "#7b2ff7"],
+    ["128,128 228.5,70 128,244", "#4f8dff"],
+    ["228.5,70 228.5,186 128,244", "#25c4ef"],
+  ].map(([points, fill]) => `<polygon points="${points}" fill="${fill}" stroke="#ffffff" stroke-opacity=".42" stroke-width="7" stroke-linejoin="round"/>`).join("");
   return svg;
 }
 
