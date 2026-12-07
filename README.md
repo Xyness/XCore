@@ -1,7 +1,7 @@
 <h1 align="center">XCore</h1>
 
 <p align="center">
-  <b>The free framework under XBans, XLogin, XAuctionHouse, XAntiLag and XShop:<br>the database, the cache, the cross-server sync and the dashboard they share.</b>
+  <b>The free framework under XBans, XLogin, XAuctionHouse, XAntiLag, XShop and XPass:<br>the database, the cache, the cross-server sync and the dashboard they share.</b>
 </p>
 
 <p align="center">
@@ -49,7 +49,7 @@ Your server gets more than the plugins' groundwork, though: an economy every Vau
 
 ### The dashboard
 
-Type `/xcore dashboard` in game and you get a link. Click it and you are in, signed in as yourself: there is no password to set and no token to copy. Each plugin brings its own pages: XBans its sanctions and reports, XAuctionHouse its listings and sales history, XLogin its accounts and sessions, XAntiLag its performance charts, XShop its shops laid out as in game. They sit next to XCore's own players list and balances.
+Type `/xcore dashboard` in game and you get a link. Click it and you are in, signed in as yourself: there is no password to set and no token to copy. Each plugin brings its own pages: XBans its sanctions and reports, XAuctionHouse its listings and sales history, XLogin its accounts and sessions, XAntiLag its performance charts, XShop its shops laid out as in game, XPass its seasons and their rewards. They sit next to XCore's own players list and balances.
 
 Version 2.0 rebuilt it from scratch, and 2.2 gave it the look of celestis.dev and of Prism's dashboard: dark, violet, each plugin in its own colour. The overview opens on a block that turns a quarter as you scroll, with a live figure on each face: players online, TPS, memory, plugins. On a phone, tables become cards and the sidebar becomes a sheet. A first visit downloads about 200 KB and later ones about 20 KB, and nothing comes from the internet: fonts, item icons and player faces are all served by your own server.
 
@@ -127,7 +127,7 @@ The whole guide, with what the console says, the network case and how to roll ba
 
 ## The plugins built on it
 
-Five plugins, sold on BuiltByBit. Since 2.0 each one is a Paper plugin of its own: it goes in `plugins/` next to XCore. XShop and XAuctionHouse need XCore 2.1.1, XAntiLag needs 2.0.1, and XBans and XLogin run on any 2.x.
+Six plugins, sold on BuiltByBit. Since 2.0 each one is a Paper plugin of its own: it goes in `plugins/` next to XCore. XPass needs XCore 2.3, XShop and XAuctionHouse need 2.1.1, XAntiLag needs 2.0.1, and XBans and XLogin run on any 2.x.
 
 | Plugin | What it does |
 |---|---|
@@ -136,6 +136,7 @@ Five plugins, sold on BuiltByBit. Since 2.0 each one is a Paper plugin of its ow
 | **[XAuctionHouse](https://builtbybit.com/resources/xauctionhouse.103084/)** | Buy-now listings and live auctions in any currency, with categories, search, price history and standing alerts. |
 | **[XAntiLag](https://builtbybit.com/resources/xantilag.105658/)** | Chunk caps, mob and item stackers, clearlag and AFK detection, driven by a TPS and MSPT monitor. |
 | **[XShop](https://celestis.dev/plugins/xshop)** | The server shop: buy and sell menus, `/sell`, dynamic prices, stock and limits shared across a network, and an audit that finds the loops that print money. |
+| **[XPass](https://celestis.dev/plugins/xpass)** | A season pass: daily, weekly and season missions, tiers with a free and a premium track, progress that adds up across a network, and a balance check for each season. |
 
 <br>
 
@@ -209,8 +210,8 @@ The dashboard has nodes of its own, and none of them is registered, so they all 
 | `xcore.dashboard` | Logging in, and the overview. `/xcore dashboard` gives the link, and so does `/xcore` alone for someone without `xcore.admin`. A session lasts only while its owner holds this permission |
 | `xcore.dashboard.players` | The players list and profiles, clickable player names and the Recent players card |
 | `xcore.dashboard.config` | Reading the configuration editor of the modules the reader can open. Passwords, tokens, API keys and webhook addresses read `<hidden>` |
-| `xcore.dashboard.config.save` | Saving a configuration, together with `xcore.dashboard.config`, the module's own node and the plugin's save permission: XBans `xbans.admin`, XLogin `xlogin.admin`, XAuctionHouse `ah.admin`, XAntiLag `xantilag.admin`, XShop `xshop.admin`. A module that names none can only be saved by an operator |
-| `xcore.dashboard.<module>` | A module's pages, the module name in lower case: `economy`, `xbans`, `xauctionhouse`, `xlogin`, `xantilag`, `xshop`, third-party modules alike |
+| `xcore.dashboard.config.save` | Saving a configuration, together with `xcore.dashboard.config`, the module's own node and the plugin's save permission: XBans `xbans.admin`, XLogin `xlogin.admin`, XAuctionHouse `ah.admin`, XAntiLag `xantilag.admin`, XShop `xshop.admin`, XPass `xpass.admin`. A module that names none can only be saved by an operator |
+| `xcore.dashboard.<module>` | A module's pages, the module name in lower case: `economy`, `xbans`, `xauctionhouse`, `xlogin`, `xantilag`, `xshop`, `xpass`, third-party modules alike |
 | `xcore.dashboard.<module>.manage` | The module's actions that declare no permission of their own: every third-party action; XBans kick, freeze and notes. It does not cover saving a configuration |
 | `xcore.admin` | Unchanged: every `/xcore` subcommand except `dashboard`, plus `/xcore dashboard revoke <player>`. No dashboard access by itself |
 
@@ -238,6 +239,9 @@ A configuration can make a plugin run console commands, so saving one is trusted
 | XShop: set a stock, restock, reset a price | `xshop.admin.stock` or `xshop.admin` |
 | XShop: start or stop an event, give a booster | `xshop.admin.events` or `xshop.admin` |
 | XShop: run the audit | `xshop.admin.audit` or `xshop.admin` |
+| XPass: create, edit or copy a season; add, edit, move or delete a reward; add, edit or delete a mission | `xpass.admin.seasons` or `xpass.admin` |
+| XPass: give XP, set a tier, give or take back the premium pass | `xpass.admin.players` or `xpass.admin` |
+| XPass: delete a season, reset a player, save the configuration | `xpass.admin` |
 
 **Reading.** A page that shows what not every member of staff may see also needs the permission of the matching screen in game, and a reader without it does not get the page at all. Whatever a plugin shows about one player also needs `xcore.dashboard.players`.
 
@@ -256,6 +260,8 @@ A configuration can make a plugin run console commands, so saving one is trusted
 | XShop: audit | `xshop.admin.audit` or `xshop.admin` |
 | XShop: history of the shop files | `xshop.admin.edit` or `xshop.admin` |
 | XShop on a player's profile | `xshop.admin.logs` or `xshop.admin`, and `xcore.dashboard.players` |
+| XPass: balance | `xpass.admin.check` or `xpass.admin` |
+| XPass: history | `xpass.admin.players` or `xpass.admin` |
 
 With LuckPerms, `xcore.dashboard.*` opens every page but grants no `xbans.*`.
 
@@ -1287,7 +1293,7 @@ A plugin can publish an API other plugins compile against. It ships the API clas
 
 A consumer declares the publisher under `dependencies.server` in its `paper-plugin.yml`, with `join-classpath: true` so the classes are visible to it, or with `depend: [Name]` in a `plugin.yml`. An addon needs no declaration: XCore looks a missing class up across the other addons' loaders, and then the server's plugins, before giving up.
 
-[XAntiLag-API](https://github.com/Xyness/XAntiLag-API) and [XShop-API](https://github.com/Xyness/XShop-API) are the references.
+[XAntiLag-API](https://github.com/Xyness/XAntiLag-API), [XShop-API](https://github.com/Xyness/XShop-API) and [XPass-API](https://github.com/Xyness/XPass-API) are the references.
 
 </details>
 
@@ -1310,5 +1316,5 @@ The jar lands in `build/libs/XCore-2.1.jar`.
 Questions, bug reports and ideas go to the [Discord](https://discord.com/invite/6sRTGprM95). Every page of the documentation is on [celestis.dev](https://celestis.dev/plugins/xcore/wiki/getting-started). XCore is released under the [MIT license](LICENSE).
 
 <p align="center">
-  <sub>XCore is the framework of a small family: <a href="https://celestis.dev/plugins/xbans">XBans</a>, <a href="https://celestis.dev/plugins/xlogin">XLogin</a>, <a href="https://celestis.dev/plugins/xauctionhouse">XAuctionHouse</a>, <a href="https://celestis.dev/plugins/xantilag">XAntiLag</a> and <a href="https://celestis.dev/plugins/xshop">XShop</a>. Made by <a href="https://github.com/Xyness">Xyness</a>.</sub>
+  <sub>XCore is the framework of a small family: <a href="https://celestis.dev/plugins/xbans">XBans</a>, <a href="https://celestis.dev/plugins/xlogin">XLogin</a>, <a href="https://celestis.dev/plugins/xauctionhouse">XAuctionHouse</a>, <a href="https://celestis.dev/plugins/xantilag">XAntiLag</a>, <a href="https://celestis.dev/plugins/xshop">XShop</a> and <a href="https://celestis.dev/plugins/xpass">XPass</a>. Made by <a href="https://github.com/Xyness">Xyness</a>.</sub>
 </p>
