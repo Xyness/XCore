@@ -241,6 +241,8 @@ A configuration can make a plugin run console commands, so saving one is trusted
 | XShop: run the audit | `xshop.admin.audit` or `xshop.admin` |
 | XPass: create, edit or copy a season; add, edit, move or delete a reward; add, edit or delete a mission | `xpass.admin.seasons` or `xpass.admin` |
 | XPass: give XP, set a tier, give or take back the premium pass | `xpass.admin.players` or `xpass.admin` |
+| XPass: restore a version of a season | `xpass.admin.seasons` or `xpass.admin` |
+| XPass: write a reward's console command, restore a version that brings commands back | `xpass.admin`, with `xcore.dashboard.config` and `xcore.dashboard.config.save`: the console's trust |
 | XPass: delete a season, reset a player, save the configuration | `xpass.admin` |
 
 **Reading.** A page that shows what not every member of staff may see also needs the permission of the matching screen in game, and a reader without it does not get the page at all. Whatever a plugin shows about one player also needs `xcore.dashboard.players`.
@@ -262,6 +264,7 @@ A configuration can make a plugin run console commands, so saving one is trusted
 | XShop on a player's profile | `xshop.admin.logs` or `xshop.admin`, and `xcore.dashboard.players` |
 | XPass: balance | `xpass.admin.check` or `xpass.admin` |
 | XPass: history | `xpass.admin.players` or `xpass.admin` |
+| XPass: versions of the season files | `xpass.admin.seasons` or `xpass.admin` |
 
 With LuckPerms, `xcore.dashboard.*` opens every page but grants no `xbans.*`.
 
