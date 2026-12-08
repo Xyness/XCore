@@ -1,11 +1,13 @@
-<h1 align="center">XCore</h1>
+<p align="center">
+  <img src="https://celestis.dev/banners/xcore.png" alt="XCore">
+</p>
 
 <p align="center">
   <b>The free framework under XBans, XLogin, XAuctionHouse, XAntiLag, XShop and XPass:<br>the database, the cache, the cross-server sync and the dashboard they share.</b>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Xyness/XCore/releases"><img src="https://img.shields.io/badge/version-2.2-4fb3a0?style=flat-square&labelColor=24292f" alt="Version 2.2"></a>
+  <a href="https://github.com/Xyness/XCore/releases"><img src="https://img.shields.io/badge/version-2.3-4fb3a0?style=flat-square&labelColor=24292f" alt="Version 2.3"></a>
   <img src="https://img.shields.io/badge/Paper-1.21.1%2B-57606a?style=flat-square&labelColor=24292f" alt="Paper 1.21.1+">
   <img src="https://img.shields.io/badge/Folia-supported-57606a?style=flat-square&labelColor=24292f" alt="Folia supported">
   <img src="https://img.shields.io/badge/Java-21%2B-57606a?style=flat-square&labelColor=24292f" alt="Java 21+">
