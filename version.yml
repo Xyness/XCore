@@ -1,9 +1,11 @@
 # Version
-version: 2.3
+version: 2.3.1
 
 # Update date
-date: 06/12/2026
+date: 10/12/2026
 
 # Update notes
 update-notes:
-- "On Prism, the dashboard pages are faster and look like Prism's own"
+- "Ready for Minecraft 26.4"
+- "Balances stay right across servers"
+- "Offline payouts work with any economy"
