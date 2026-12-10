@@ -307,7 +307,8 @@ public final class PrismBridge {
     String session(Viewer viewer, boolean fresh) {
         String name = viewer.name();
         boolean console = console(viewer);
-        String key = console ? "\u0000console" : name.toLowerCase(Locale.ROOT);
+        // The exact name: "admin" is not "Admin", and lower-cased, one was served the other's session for hours.
+        String key = console ? "\u0000console" : name;
         long now = System.currentTimeMillis();
         String[] known = sessions.get(key);
         if (!fresh && known != null && now - Long.parseLong(known[1]) < SESSION_REUSE_MS) {
@@ -336,10 +337,11 @@ public final class PrismBridge {
 
     @SuppressWarnings("deprecation")
     private static UUID idOf(String name) {
+        // Both lookups ignore case: only a player whose name is written exactly so is this viewer.
         Player online = Bukkit.getPlayerExact(name);
-        if (online != null) return online.getUniqueId();
+        if (online != null && name.equals(online.getName())) return online.getUniqueId();
         OfflinePlayer cached = Bukkit.getOfflinePlayerIfCached(name);
-        if (cached != null) return cached.getUniqueId();
+        if (cached != null && name.equals(cached.getName())) return cached.getUniqueId();
         return UUID.nameUUIDFromBytes(("OfflinePlayer:" + name).getBytes(StandardCharsets.UTF_8));
     }
 }

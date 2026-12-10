@@ -100,6 +100,9 @@ public class QueryBuilder {
      */
     public QueryBuilder select(String... columns) {
         this.queryType = QueryType.SELECT;
+        // "*" is every column, as the documentation writes it: it failed the name check and threw, and XBans'
+        // history and notes menus, which use it, stayed empty.
+        if (columns.length == 1 && columns[0] != null && "*".equals(columns[0].trim())) columns = new String[0];
         if (columns.length > 0) {
             for (String col : columns) validateQualified(col);
             this.selectColumns = columns;

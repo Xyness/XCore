@@ -170,8 +170,9 @@ public class PlayerWriteBuffer {
         }
         if (batch.isEmpty()) return;
 
-        executor.execute(() -> {
+        Runnable write = () -> {
             List<String> written = new ArrayList<>(batch.size());
+            SQLException firstFailure = null;
             try (Connection conn = main.getDataSource().getConnection()) {
                 for (Map.Entry<String, Pending> entry : batch.entrySet()) {
                     Pending slot = entry.getValue();
@@ -192,6 +193,8 @@ public class PlayerWriteBuffer {
                     }
                     sql.append(" WHERE server_uuid = ?");
 
+                    // One player's statement failing fails that player only: the whole batch used to go with it,
+                    // everyone else's buffered columns included.
                     try (PreparedStatement ps = conn.prepareStatement(sql.toString())) {
                         int index = 1;
                         for (Object value : columns.values()) ps.setObject(index++, value);
@@ -205,8 +208,16 @@ public class PlayerWriteBuffer {
                         } else {
                             written.add(entry.getKey());
                         }
+                    } catch (SQLException failure) {
+                        if (firstFailure == null) firstFailure = failure;
+                        waiting.forEach(future -> future.completeExceptionally(failure));
+                        continue;
                     }
                     waiting.forEach(future -> future.complete(null));
+                }
+                if (firstFailure != null) {
+                    main.logger().sendError("[DAO] Failed to write the buffered columns of some players : "
+                            + firstFailure.getMessage());
                 }
             } catch (SQLException e) {
                 main.logger().sendError("[DAO] Failed to write buffered player columns : " + e.getMessage());
@@ -218,6 +229,35 @@ public class PlayerWriteBuffer {
                 return;
             }
             if (!written.isEmpty() && onFlushed != null) onFlushed.accept(written);
-        });
+        };
+        // One after the other: on a pool of several threads, a flush held up for a second could commit after the
+        // next one, and an older value was then the one left in the database.
+        synchronized (flushChain) {
+            lastFlush = lastFlush.handle((done, failed) -> null).thenRunAsync(write, executor);
+        }
     }
+
+    /**
+     * Waits for the flushes already asked for: at shutdown, before the pools stop taking work. A flush chained behind
+     * another is handed to the pool only when that one is done, and a pool already stopping would refuse it.
+     *
+     * @param seconds The longest wait.
+     */
+    public void awaitFlushes(long seconds) {
+        CompletableFuture<Void> last;
+        synchronized (flushChain) {
+            last = lastFlush;
+        }
+        try {
+            last.get(seconds, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (Exception ignored) {
+            // Failed or too slow: said by the flush itself, and the shutdown goes on.
+        }
+    }
+
+    /** Guards {@link #lastFlush}. */
+    private final Object flushChain = new Object();
+
+    /** The flush before the next one, which runs after it. */
+    private CompletableFuture<Void> lastFlush = CompletableFuture.completedFuture(null);
 }

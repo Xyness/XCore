@@ -346,6 +346,24 @@ public class PlayerCache<P> {
         } catch (Exception e) { logError.log("Redis delete error : " + e.getMessage()); }
     }
 
+    /**
+     * Drops a player's row from L2, off the calling thread.
+     *
+     * <p>For a write made straight to the database by a server that does not hold the row (a balance changed for a
+     * player who is elsewhere): the copy in L2 is then older than the database, and it is what the next server to
+     * load the player would read.</p>
+     *
+     * @param uuid The player.
+     */
+    public void evictFromRedis(UUID uuid) {
+        if (jedisPool == null || uuid == null) return;
+        executor.execute(() -> {
+            try (Jedis jedis = jedisPool.getResource()) {
+                jedis.del(REDIS_PREFIX_UUID + uuid);
+            } catch (Exception e) { logError.log("Redis delete error : " + e.getMessage()); }
+        });
+    }
+
     private void removeNameFromRedis(String name) {
         if (jedisPool == null) return;
         try (Jedis jedis = jedisPool.getResource()) { jedis.del(REDIS_PREFIX_NAME + name.toLowerCase()); }

@@ -94,9 +94,29 @@ public class XCoreExpansion extends PlaceholderExpansion {
             case "last_logout" -> value(offlinePlayer, "last_logout");
             case "playtime" -> Formats.duration(playtime(offlinePlayer));
             case "playtime_seconds" -> String.valueOf(playtime(offlinePlayer));
-            default -> null;
+            default -> key.startsWith("balance") ? balance(offlinePlayer, params) : null;
         };
     }
+
+    /**
+     * The balance placeholders ({@code balance}, {@code balance_raw}, {@code balance_<currency>[_raw]}), answered by the
+     * economy's expansion when XCore's economy runs.
+     */
+    private String balance(OfflinePlayer player, String params) {
+        fr.xyness.XCore.Economy.CoinsManager coins = plugin.getCoinsManager();
+        if (coins == null) return null;
+        fr.xyness.XCore.Economy.EconomyExpansion economy = this.economy;
+        if (economy == null || economyFor != coins) {
+            economy = new fr.xyness.XCore.Economy.EconomyExpansion(coins);
+            this.economy = economy;
+            economyFor = coins;
+        }
+        return economy.onRequest(player, params);
+    }
+
+    /** The economy's expansion, never registered on its own, and the economy it was made for. */
+    private volatile fr.xyness.XCore.Economy.EconomyExpansion economy;
+    private volatile fr.xyness.XCore.Economy.CoinsManager economyFor;
 
     /** Reads a column of the cached player row, empty when it is not loaded. */
     private String value(OfflinePlayer player, String column) {

@@ -448,9 +448,17 @@ public abstract class PagedGui<T> implements InventoryHolder {
             int shown = Math.min(Math.max(1, requested), pages);
             return new Loaded<>(pagination.getPage(shown), shown, pages);
         } catch (Throwable t) {
+            // An empty page, but said once per kind of menu: an error here used to look like an empty list.
+            if (READ_FAILURES.add(getClass().getName())) {
+                org.bukkit.Bukkit.getLogger().warning("[XCore] " + getClass().getSimpleName()
+                        + " could not read its list, shown empty (reported once): " + t);
+            }
             return new Loaded<>(List.of(), 1, 1);
         }
     }
+
+    /** The menus whose read failure has already been reported. */
+    private static final java.util.Set<String> READ_FAILURES = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /**
      * Reads the list again into the screen already open, without reopening it.

@@ -87,7 +87,8 @@ public class CoinsManager {
     private static final java.time.Duration READ_SPACING = java.time.Duration.ofSeconds(5);
 
     private final XCore plugin;
-    private final Map<String, Currency> currencies = new LinkedHashMap<>();
+    /** Built aside and put in place in one write by {@link #loadCurrencies()}, never changed after. */
+    private volatile Map<String, Currency> currencies = new LinkedHashMap<>();
     private final Map<String, Double> exchangeRates = new HashMap<>();
     private final Object[] locks = new Object[LOCK_STRIPES];
 
@@ -143,7 +144,7 @@ public class CoinsManager {
 
     /** Transactions waiting to be written, flushed as one batch. */
     private final java.util.Queue<Object[]> pendingTransactions = new java.util.concurrent.ConcurrentLinkedQueue<>();
-    private Currency vaultCurrency;
+    private volatile Currency vaultCurrency;
     private boolean exchangeEnabled;
     private String columnSuffix;
 
@@ -153,7 +154,9 @@ public class CoinsManager {
         // Cross-server suffix
         boolean perServer = plugin.getConfig().getBoolean("economy.per-server-balances", false);
         String serverName = plugin.getServerName();
-        this.columnSuffix = perServer ? "_" + serverName : "";
+        // Only what a column name may hold: with "survival-1", every balance column was refused as unsafe, and the
+        // economy with it. Names that worked before keep their columns.
+        this.columnSuffix = perServer ? "_" + String.valueOf(serverName).replaceAll("[^A-Za-z0-9_]", "_") : "";
         loadCurrencies();
         loadExchangeRates();
         initTransactionsTable();
@@ -181,40 +184,50 @@ public class CoinsManager {
      * Loads all currencies from the config {@code economy.currencies} section.
      */
     private void loadCurrencies() {
-        currencies.clear();
-        vaultCurrency = null;
+        // Built aside and put in place at the end: cleared and refilled in place, a purchase during /eco reload was
+        // refused, and a Vault call in between threw from vaultId() into the calling plugin.
+        Map<String, Currency> loaded = new LinkedHashMap<>();
+        Currency vaultChoice = null;
 
         ConfigurationSection section = plugin.getConfig().getConfigurationSection("economy.currencies");
-        if (section == null) return;
+        if (section != null) {
+            for (String id : section.getKeys(false)) {
+                ConfigurationSection cs = section.getConfigurationSection(id);
+                if (cs == null) continue;
 
-        for (String id : section.getKeys(false)) {
-            ConfigurationSection cs = section.getConfigurationSection(id);
-            if (cs == null) continue;
+                String symbol = cs.getString("symbol", "$");
+                boolean symbolBefore = "BEFORE".equalsIgnoreCase(cs.getString("symbol-position", "BEFORE"));
+                int decimals = cs.getInt("decimals", 2);
+                double startingBalance = cs.getDouble("starting-balance", 0.00);
+                boolean vault = cs.getBoolean("vault", false);
+                double maxBalance = cs.getDouble("max-balance", 0);
 
-            String symbol = cs.getString("symbol", "$");
-            boolean symbolBefore = "BEFORE".equalsIgnoreCase(cs.getString("symbol-position", "BEFORE"));
-            int decimals = cs.getInt("decimals", 2);
-            double startingBalance = cs.getDouble("starting-balance", 0.00);
-            boolean vault = cs.getBoolean("vault", false);
-            double maxBalance = cs.getDouble("max-balance", 0);
+                Currency currency = new Currency(id, symbol, symbolBefore, decimals, startingBalance, vault, maxBalance);
+                loaded.put(id, currency);
 
-            Currency currency = new Currency(id, symbol, symbolBefore, decimals, startingBalance, vault, maxBalance);
-            currencies.put(id, currency);
-
-            if (vault) {
-                if (vaultCurrency != null) {
-                    logger().sendError("Multiple currencies have vault: true. Only '" + vaultCurrency.getId() + "' will be used.");
-                } else {
-                    vaultCurrency = currency;
+                if (vault) {
+                    if (vaultChoice != null) {
+                        logger().sendError("Multiple currencies have vault: true. Only '" + vaultChoice.getId() + "' will be used.");
+                    } else {
+                        vaultChoice = currency;
+                    }
                 }
             }
         }
 
-        // Fallback: if no vault currency set, use the first one
-        if (vaultCurrency == null && !currencies.isEmpty()) {
-            vaultCurrency = currencies.values().iterator().next();
-            logger().sendWarning("No currency has vault: true. Defaulting to '" + vaultCurrency.getId() + "'.");
+        if (loaded.isEmpty() && !currencies.isEmpty()) {
+            // A reload that finds none keeps the ones in use: emptied, every balance and Vault call failed.
+            logger().sendWarning("economy.currencies lists no currency: the ones already loaded are kept.");
+            return;
         }
+
+        // Fallback: if no vault currency set, use the first one
+        if (vaultChoice == null && !loaded.isEmpty()) {
+            vaultChoice = loaded.values().iterator().next();
+            logger().sendWarning("No currency has vault: true. Defaulting to '" + vaultChoice.getId() + "'.");
+        }
+        currencies = loaded;
+        vaultCurrency = vaultChoice;
     }
 
     /**
@@ -318,6 +331,11 @@ public class CoinsManager {
      *
      * <p>Called on a timer, when the queue grows past its threshold, and on shutdown.</p>
      */
+    /** Writes every queued transaction, batch after batch: at shutdown, one batch of 500 left the rest unwritten. */
+    public void flushAllTransactions() {
+        for (int round = 0; round < 1000 && !pendingTransactions.isEmpty(); round++) flushTransactions();
+    }
+
     public void flushTransactions() {
         if (pendingTransactions.isEmpty()) return;
         java.util.List<Object[]> batch = new ArrayList<>();
@@ -845,6 +863,29 @@ public class CoinsManager {
         if (opt.isPresent()) {
             opt.get().setTargetData(col(currencyId), value);
             plugin.playerCache().addOrUpdateToCache(opt.get());
+        } else {
+            // Nobody here holds the row, so L2 keeps the one from before this change: the next server to load the
+            // player would read the old balance from it, and write it back with its next save.
+            plugin.playerCache().evictFromRedis(playerId);
+        }
+        // Balances are written straight to the database, past the column buffer whose flush tells the other
+        // servers: they kept showing the old balance, for good, to the scoreboard, /eco and Vault.
+        plugin.invalidateElsewhere(playerId);
+    }
+
+    /**
+     * Another server changed this player's row: what this server saw of the balances is read again when next asked,
+     * the old value being answered meanwhile rather than nothing.
+     *
+     * @param playerId The player.
+     */
+    public void stale(UUID playerId) {
+        long old = System.nanoTime() - FRESH_NANOS - 1;
+        Map<String, Known> wallet = online.get(playerId);
+        if (wallet != null) wallet.replaceAll((id, seen) -> new Known(seen.value(), Math.min(seen.at(), old)));
+        for (String id : currencies.keySet()) {
+            remembered.asMap().computeIfPresent(playerId + ":" + id,
+                    (key, seen) -> new Known(seen.value(), Math.min(seen.at(), old)));
         }
     }
 
@@ -880,12 +921,14 @@ public class CoinsManager {
         Currency currency = currencies.get(currencyId);
         if (currency == null) return 0;
 
-        Double cached = cachedBalance(playerId, currencyId);
-        if (cached != null) return cached;
-
+        // What was read or written here a moment ago first: the player's cached row is only as new as its last load,
+        // and a balance read again after another server changed it was answered from the old row.
         long now = System.nanoTime();
         Known known = known(playerId, currencyId);
         if (known != null && known.fresh(now)) return known.value();
+
+        Double cached = cachedBalance(playerId, currencyId);
+        if (cached != null) return cached;
 
         if (onTickThread()) {
             readBalancesSoon(playerId);
@@ -950,7 +993,10 @@ public class CoinsManager {
         double rounded = currency.floor(target);
         // Chained, not waited on: blocking here holds a pool thread while another pool task runs.
         return api().updatePlayerDataAsync(playerId, col(currencyId), rounded)
-                .thenRun(() -> rememberBalance(playerId, currencyId, rounded));
+                .thenRun(() -> {
+                    rememberBalance(playerId, currencyId, rounded);
+                    plugin.invalidateElsewhere(playerId);
+                });
     }
 
     /** The stripe guarding every balance mutation for this player. */
@@ -1444,7 +1490,9 @@ public class CoinsManager {
         // Re-read cross-server suffix
         boolean perServer = plugin.getConfig().getBoolean("economy.per-server-balances", false);
         String serverName = plugin.getServerName();
-        this.columnSuffix = perServer ? "_" + serverName : "";
+        // Only what a column name may hold: with "survival-1", every balance column was refused as unsafe, and the
+        // economy with it. Names that worked before keep their columns.
+        this.columnSuffix = perServer ? "_" + String.valueOf(serverName).replaceAll("[^A-Za-z0-9_]", "_") : "";
         loadCurrencies();
         loadExchangeRates();
 

@@ -500,6 +500,15 @@ public class EcoCommand {
                 coins().fireBalanceChangeEvent(player.getUniqueId(), resolved, oldSenderBal, oldSenderBal - amount, BalanceChangeEvent.ChangeType.PAY).thenCompose(senderCancelled -> {
                     if (senderCancelled) return java.util.concurrent.CompletableFuture.completedFuture((Void) null);
 
+                    // The target's balance is capped: what does not fit was taken from the payer and lost, both
+                    // players being told the whole amount had moved.
+                    double room = plugin.money().room(targetData.getUuid(), resolved);
+                    if (room < amount) {
+                        sender.sendMessage(lang().getComponent("eco-pay-no-room",
+                            "player", targetData.getName(), "room", coins().format(resolved, Math.max(0, room))));
+                        return java.util.concurrent.CompletableFuture.completedFuture((Void) null);
+                    }
+
                     // This decides: the database refuses the withdrawal when the funds are not in the
                     // row. removeBalance() emptied a balance that fell short and the target was paid
                     // the full amount all the same.
@@ -839,6 +848,14 @@ public class EcoCommand {
         coins().getBalanceAsync(player.getUniqueId(), resolvedFrom).thenCompose(oldFromBal ->
             coins().fireBalanceChangeEvent(player.getUniqueId(), resolvedFrom, oldFromBal, oldFromBal - cost, BalanceChangeEvent.ChangeType.EXCHANGE).thenCompose(fromCancelled -> {
                 if (fromCancelled) return java.util.concurrent.CompletableFuture.completedFuture((Void) null);
+
+                // What the other balance cannot hold under its cap would be taken here and lost there.
+                double room = plugin.money().room(player.getUniqueId(), resolvedTo);
+                if (room < received) {
+                    sender.sendMessage(lang().getComponent("eco-pay-no-room",
+                        "player", player.getName(), "room", coins().format(resolvedTo, Math.max(0, room))));
+                    return java.util.concurrent.CompletableFuture.completedFuture((Void) null);
+                }
 
                 // Refused by the database when the funds are not there: nothing is credited then. The
                 // clamping removeBalance() took what was left and still credited the full exchange.

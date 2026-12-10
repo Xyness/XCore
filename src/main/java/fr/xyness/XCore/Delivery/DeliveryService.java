@@ -118,16 +118,20 @@ public class DeliveryService {
      * @return A future completing with {@code true} when the delivery was stored.
      */
     public CompletableFuture<Boolean> sendMoney(UUID owner, String currency, double amount, String reason, String source) {
-        if (!(amount > 0)) return CompletableFuture.completedFuture(false);
+        if (!(amount > 0) || currency == null) return CompletableFuture.completedFuture(false);
         double owed = amount;
-        // A currency unknown here — the economy off, or a currency of another server — is stored as
-        // given, and brought to precision when it is paid.
-        var coins = main.getCoinsManager();
-        if (coins != null && coins.getCurrency(currency) != null) {
-            owed = coins.amountOf(currency, amount);
-            if (owed <= 0) return CompletableFuture.completedFuture(false);
+        String id = currency;
+        // Stored under the id the money moves in, whatever its case or alias ("vault", "Gems"): the payout only knew
+        // XCore's own ids as written, so money for another plugin's economy (EssentialsX behind Vault) was reopened at
+        // every join and never paid. A currency unknown here (another server's) is stored as given, and brought to
+        // precision when it is paid.
+        var money = main.money();
+        if (money != null && money.exists(currency)) {
+            id = money.canonical(currency);
+            owed = money.floor(currency, amount);
+            if (!(owed > 0)) return CompletableFuture.completedFuture(false);
         }
-        return insert(owner, Delivery.Kind.MONEY, null, currency, owed, reason, source);
+        return insert(owner, Delivery.Kind.MONEY, null, id, owed, reason, source);
     }
 
     private CompletableFuture<Boolean> insert(UUID owner, Delivery.Kind kind, String item,
@@ -171,6 +175,56 @@ public class DeliveryService {
                 ps.setInt(2, Math.max(1, limit));
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) out.add(read(rs, owner));
+                }
+            } catch (SQLException e) {
+                main.logger().sendError("Failed to read deliveries for " + owner + " : " + e.getMessage());
+            }
+            return out;
+        }, main.getDbExecutor());
+    }
+
+    /**
+     * What a claim can hand over now: the oldest items, and the oldest money in a currency that can be paid here, each
+     * up to the limit.
+     *
+     * <p>Read together, oldest first, rows nothing could pay (an economy that is gone) took the whole batch at every
+     * join, and the items queued after them never came.</p>
+     */
+    private CompletableFuture<List<Delivery>> claimable(UUID owner, int limit) {
+        java.util.Set<String> payable = new java.util.LinkedHashSet<>();
+        var money = main.money();
+        if (money != null) {
+            for (String id : money.currencies()) payable.add(id.toLowerCase(java.util.Locale.ROOT));
+            // The ways a configuration writes the economy behind Vault, whichever plugin it is.
+            if (money.exists(fr.xyness.XCore.Economy.Money.VAULT)) {
+                payable.add(fr.xyness.XCore.Economy.Money.VAULT);
+                payable.add("");
+            }
+        }
+        return CompletableFuture.supplyAsync(() -> {
+            List<Delivery> out = new ArrayList<>();
+            try (Connection conn = main.getDataSource().getConnection()) {
+                try (PreparedStatement ps = conn.prepareStatement("SELECT * FROM " + TABLE
+                        + " WHERE player_uuid = ? AND claimed = 0 AND kind <> 'MONEY' ORDER BY id ASC LIMIT ?")) {
+                    ps.setString(1, owner.toString());
+                    ps.setInt(2, Math.max(1, limit));
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) out.add(read(rs, owner));
+                    }
+                }
+                if (!payable.isEmpty()) {
+                    String marks = String.join(", ", java.util.Collections.nCopies(payable.size(), "?"));
+                    try (PreparedStatement ps = conn.prepareStatement("SELECT * FROM " + TABLE
+                            + " WHERE player_uuid = ? AND claimed = 0 AND kind = 'MONEY' AND LOWER(COALESCE(currency, '')) IN ("
+                            + marks + ") ORDER BY id ASC LIMIT ?")) {
+                        int at = 1;
+                        ps.setString(at++, owner.toString());
+                        for (String id : payable) ps.setString(at++, id);
+                        ps.setInt(at, Math.max(1, limit));
+                        try (ResultSet rs = ps.executeQuery()) {
+                            while (rs.next()) out.add(read(rs, owner));
+                        }
+                    }
                 }
             } catch (SQLException e) {
                 main.logger().sendError("Failed to read deliveries for " + owner + " : " + e.getMessage());
@@ -244,7 +298,7 @@ public class DeliveryService {
         if (!claiming.add(owner)) return CompletableFuture.completedFuture(0);
         CompletableFuture<Integer> result;
         try {
-            result = pending(owner, perJoinLimit).thenCompose(list -> handOver(player, list));
+            result = claimable(owner, perJoinLimit).thenCompose(list -> handOver(player, list));
         } catch (RuntimeException e) {
             claiming.remove(owner);
             throw e;
@@ -271,7 +325,8 @@ public class DeliveryService {
                 items.add(delivery);
                 continue;
             }
-            if (main.getCoinsManager() == null) continue;   // stays pending until it is back
+            // Its economy is not here right now: stays pending until it is back.
+            if (main.money() == null || !main.money().exists(delivery.currency())) continue;
             money.add(payOut(owner, delivery));
         }
 
@@ -328,32 +383,34 @@ public class DeliveryService {
      * @return A future completing with {@code true} when this call paid the delivery.
      */
     private CompletableFuture<Boolean> payOut(UUID owner, Delivery delivery) {
-        var coins = main.getCoinsManager();
+        var money = main.money();
+        String currency = delivery.currency();
         // Less than its currency can count — queued before amounts were brought to precision: a
         // deposit refuses it, and reopened every time it would stay pending for good, taking one of
         // the deliveries handed over at each join. Closed, with nothing to pay.
-        if (coins.getCurrency(delivery.currency()) != null && coins.amountOf(delivery.currency(), delivery.amount()) <= 0) {
+        if (!(money.floor(currency, delivery.amount()) > 0)) {
             return setClaimed(delivery.id(), 0, 1).thenApply(closed -> {
                 if (closed) {
                     main.logger().sendWarning("Delivery " + delivery.id() + " of " + owner + " (" + delivery.amount() + " "
-                            + delivery.currency() + ") is less than the currency counts: closed, nothing to pay.");
+                            + currency + ") is less than the currency counts: closed, nothing to pay.");
                 }
                 return false;
             });
         }
         return setClaimed(delivery.id(), 0, 1).thenCompose(closed -> {
             if (!closed) return CompletableFuture.completedFuture(false);   // already taken elsewhere
-            return coins
-                    .deposit(owner, delivery.currency(), delivery.amount())
-                    .exceptionally(error -> null)
-                    .thenCompose(balance -> {
-                        if (balance != null) return CompletableFuture.completedFuture(true);
+            // Through money(): XCore's currencies, or another plugin's economy behind Vault on the server thread.
+            return money
+                    .deposit(owner, currency, delivery.amount())
+                    .exceptionally(error -> false)
+                    .thenCompose(paid -> {
+                        if (Boolean.TRUE.equals(paid)) return CompletableFuture.completedFuture(true);
                         // The deposit failed: back to pending, so it is paid next time instead of lost.
                         return setClaimed(delivery.id(), 1, 0).thenApply(reopened -> {
                             if (!reopened) {
                                 main.logger().sendError("Delivery " + delivery.id() + " of " + owner
                                         + " could not be paid nor reopened (" + delivery.amount() + " "
-                                        + delivery.currency() + ").");
+                                        + currency + ").");
                             }
                             return false;
                         });

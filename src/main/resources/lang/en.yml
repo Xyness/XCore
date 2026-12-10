@@ -173,6 +173,7 @@ player-data-entry: " <yellow>› <white>{key}: <gray>{value}"
 player-only: "<red>This command can only be used by players."
 eco-invalid-currency: "<red>Unknown currency {currency}. Available: {currencies}"
 eco-insufficient-funds: "<red>Insufficient funds. You have {balance}."
+eco-pay-no-room: "<red>{player} can only receive {room} more: that balance is at its maximum."
 # Less than the currency counts: amounts are brought down to its decimals, and one that comes to 0 is refused.
 eco-amount-too-small: "<red>Amount too small for {currency}: the minimum is <yellow>{minimum}<red>."
 error: "<red>An error occurred. Please try again."

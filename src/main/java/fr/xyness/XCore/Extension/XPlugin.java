@@ -463,6 +463,11 @@ public abstract class XPlugin extends JavaPlugin {
         } catch (Throwable t) {
             logger.sendDebug("Could not release the placeholders: " + t);
         }
+        try {
+            if (core.leaderboards() != null) core.leaderboards().removeAllOf(loader);
+        } catch (Throwable t) {
+            logger.sendDebug("Could not release the leaderboards: " + t);
+        }
     }
 
     private boolean isSwitchedOff(String name) {

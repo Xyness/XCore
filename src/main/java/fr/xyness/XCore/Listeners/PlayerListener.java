@@ -322,6 +322,11 @@ public class PlayerListener implements Listener {
      */
     private CompletableFuture<Arrival> resolve(UUID playerId, String playerName, Recognition recognition) {
         Executor work = core.getExecutor();
+        // On a network, read again at each login rather than served from this server's copy: it may predate a change
+        // another server made while the player was away (a balance paid there), and it would be written back with the
+        // next save. Alone, this server made every change itself, and its copy is the newest there is.
+        var sync = core.getSyncManager();
+        if (sync != null && sync.isRunning()) core.playerCache().invalidateByUuid(playerId);
         return core.playerCache().loadPlayer(playerId, playerName).thenComposeAsync(loaded -> {
             if (loaded.isPresent()) return CompletableFuture.completedFuture(Arrival.known(loaded.get()));
             if (!core.isMigrateUuidChanges()) return CompletableFuture.completedFuture(Arrival.fresh(null));

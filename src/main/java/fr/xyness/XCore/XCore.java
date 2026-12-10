@@ -48,7 +48,6 @@ import fr.xyness.XCore.Utils.Methods;
 import fr.xyness.XCore.Utils.SchedulerAdapter;
 import fr.xyness.XCore.Economy.CoinsManager;
 import fr.xyness.XCore.Economy.EcoCommand;
-import fr.xyness.XCore.Economy.EconomyExpansion;
 import fr.xyness.XCore.Economy.EconomyWebModule;
 import fr.xyness.XCore.Economy.VaultEconomyProvider;
 import fr.xyness.XCore.Web.WebPanel;
@@ -739,10 +738,9 @@ public class XCore extends JavaPlugin {
                 // Commands
                 new EcoCommand(this, coinsManager, langManager).register();
 
-                // PlaceholderAPI
-                if (Bukkit.getPluginManager().getPlugin("PlaceholderAPI") != null) {
-                    new EconomyExpansion(coinsManager).register();
-                }
+                // PlaceholderAPI: the balances are answered by XCore's own expansion (XCoreExpansion), which hands them
+                // to EconomyExpansion. Registered on its own under the same "xcore" identifier, this one was replaced by
+                // that one as soon as it registered, and %xcore_balance% never resolved.
 
                 // Web module
                 if (webPanel != null) {
@@ -1033,8 +1031,13 @@ public class XCore extends JavaPlugin {
         if (tickThreadReportTask != null) schedulerAdapter.cancelTask(tickThreadReportTask);
 
         // Anything still buffered belongs in the database, not in memory.
-        if (playerDAO != null) playerDAO.writeBuffer().flush();
-        if (coinsManager != null) coinsManager.flushTransactions();
+        if (playerDAO != null) {
+            playerDAO.writeBuffer().flush();
+            playerDAO.writeBuffer().awaitFlushes(10);
+        }
+        if (coinsManager != null) coinsManager.flushAllTransactions();
+        // What that last flush wrote is news for the other servers too: its timer is already stopped.
+        publishInvalidations();
 
         // Stop the shared services
         if (network != null) network.stop();
@@ -1321,6 +1324,8 @@ public class XCore extends JavaPlugin {
             try {
                 UUID uuid = UUID.fromString(trimmed);
                 playerCache.invalidateByUuid(uuid);
+                // Balances live outside the row too, in what the economy last saw of them.
+                if (coinsManager != null) coinsManager.stale(uuid);
             } catch (IllegalArgumentException ignored) {
                 // Not a UUID: nothing to invalidate.
             }

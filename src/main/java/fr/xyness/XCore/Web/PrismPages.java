@@ -1334,7 +1334,8 @@ final class PrismPages {
 
     /** Choices a route answers with, as XCore's dashboard reads them; kept a minute for the same reader. */
     private Choices load(Viewer viewer, JsonObject source) {
-        String key = viewer.name().toLowerCase(Locale.ROOT) + "\n" + source;
+        // Under the exact name, like the bridge's sessions: two readers whose names differ by case see what each may.
+        String key = viewer.name() + "\n" + source;
         long now = System.currentTimeMillis();
         Kept known = kept.get(key);
         if (known != null && now - known.at() < 60_000) return known.choices();

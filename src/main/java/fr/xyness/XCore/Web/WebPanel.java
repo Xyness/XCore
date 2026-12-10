@@ -1087,6 +1087,11 @@ public class WebPanel {
                 throw new IOException("web-dashboard.bind-address \"" + bindAddress + "\" does not resolve", e);
             }
         }
+        // A request has to arrive whole within this time. Without it, four connections sending a byte now and then held
+        // every thread below for good. The JDK reads it once per JVM: only set when nobody did.
+        if (System.getProperty("sun.net.httpserver.maxReqTime") == null) {
+            System.setProperty("sun.net.httpserver.maxReqTime", "30");
+        }
         try {
             server = HttpServer.create(address, 0);
         } catch (IOException e) {
@@ -1094,14 +1099,14 @@ public class WebPanel {
             throw new IOException("cannot listen on " + (bindAddress == null ? "port " + port
                     : bindAddress + ":" + port) + " (" + e.getMessage() + ")", e);
         }
-        httpExecutor = Executors.newFixedThreadPool(4, r -> {
+        httpExecutor = Executors.newFixedThreadPool(8, r -> {
             Thread t = new Thread(r, "XCore-WebPanel-HTTP");
             t.setDaemon(true);
             return t;
         });
         server.setExecutor(httpExecutor);
 
-        // Faces and item textures are fetched here, never on the four threads above: a full queue
+        // Faces and item textures are fetched here, never on the threads above: a full queue
         // answers without the image rather than making anyone wait.
         assetExecutor = new java.util.concurrent.ThreadPoolExecutor(2, 2, 30, java.util.concurrent.TimeUnit.SECONDS,
                 new java.util.concurrent.ArrayBlockingQueue<>(16), r -> {
@@ -2524,6 +2529,8 @@ public class WebPanel {
     private void handleMinecraftLang(HttpExchange exchange) throws IOException {
         addCorsHeaders(exchange);
         if (handlePreflight(exchange)) return;
+        // It may wait on the mirror for seconds: unlimited, a few calls held every thread of the dashboard.
+        if (!rateLimit(exchange)) return;
 
         // The reader's own game language first — the token remembers whose link this is — and the
         // server's configured language only when there is nothing better.
@@ -3051,9 +3058,12 @@ public class WebPanel {
             metrics.addProperty("cache_size", main.playerCache().getL1Size());
             metrics.addProperty("worlds", snapshot.worlds());
 
-            JsonArray online = new JsonArray();
-            for (String name : snapshot.names()) online.add(name);
-            metrics.add("online_players", online);
+            // Who is online is a player list: the permission every other one asks for.
+            if (sessionHolds(exchange, PLAYERS_PERMISSION)) {
+                JsonArray online = new JsonArray();
+                for (String name : snapshot.names()) online.add(name);
+                metrics.add("online_players", online);
+            }
             metrics.addProperty("sessions", getSessionCount());
         }
 
@@ -3357,13 +3367,28 @@ public class WebPanel {
      */
     public boolean rateLimit(HttpExchange exchange) throws IOException {
         if (fromBridge(exchange)) return true;
-        String ip = clientIp(exchange);
+        String ip = rateKey(exchange);
         if (!allow(requestHits, ip, REQUEST_LIMIT)) {
             sendJson(exchange, 429, "{\"error\":\"Rate limit exceeded\"}");
             return false;
         }
         record(requestHits, ip);
         return true;
+    }
+
+    /**
+     * Whom a request counts against: its session when it carries a live one, its address otherwise.
+     *
+     * <p>Behind the reverse proxy config.yml recommends, every request comes from 127.0.0.1: every reader and anyone
+     * else shared one budget, and a few open overview pages, or one script, locked every administrator out.</p>
+     */
+    private String rateKey(HttpExchange exchange) {
+        String auth = exchange.getRequestHeaders().getFirst("Authorization");
+        if (auth != null && auth.startsWith("Bearer ") && auth.length() > 7) {
+            String key = hash(auth.substring(7));
+            if (sessions.containsKey(key) || bridgeSessions.containsKey(key)) return "session:" + key;
+        }
+        return clientIp(exchange);
     }
 
     private static String clientIp(HttpExchange exchange) {
@@ -3646,7 +3671,17 @@ public class WebPanel {
         }
 
         try {
-            Files.writeString(file.toPath(), yaml, StandardCharsets.UTF_8);
+            // Beside it, then moved over it: written in place, a full disk left the file emptied, and the next start
+            // replaced an empty plugin config with the jar's.
+            java.nio.file.Path target = file.toPath();
+            java.nio.file.Path aside = target.resolveSibling(target.getFileName() + ".saving");
+            Files.writeString(aside, yaml, StandardCharsets.UTF_8);
+            try {
+                Files.move(aside, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.nio.file.AtomicMoveNotSupportedException notHere) {
+                Files.move(aside, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (IOException e) {
             sendJson(exchange, 500, "{\"error\":\"Could not write config.yml\"}");
             return;

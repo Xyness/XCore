@@ -276,7 +276,10 @@ public class SyncManager {
         if (transport == null || outgoing.isEmpty()) return;
 
         List<JsonObject> batch = new ArrayList<>();
-        for (JsonObject json = outgoing.poll(); json != null && batch.size() < BATCH_LIMIT; json = outgoing.poll()) {
+        // The size is tested before taking: taken first, the message after a full batch was dropped.
+        while (batch.size() < BATCH_LIMIT) {
+            JsonObject json = outgoing.poll();
+            if (json == null) break;
             batch.add(json);
         }
         if (batch.isEmpty()) return;
@@ -335,8 +338,8 @@ public class SyncManager {
      */
     public void stop() {
         // Whatever is still queued belongs on the wire, not in memory: the last thing published is
-        // usually a shutdown notice other servers need.
-        flushOutgoing();
+        // usually a shutdown notice other servers need. Every batch of it, not only the first.
+        for (int round = 0; round < 1000 && !outgoing.isEmpty(); round++) flushOutgoing();
         if (flusher != null) {
             flusher.shutdownNow();
             flusher = null;

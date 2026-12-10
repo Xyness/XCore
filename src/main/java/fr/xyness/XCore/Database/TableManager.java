@@ -103,15 +103,18 @@ public class TableManager {
                     T result = body.run(conn);
                     conn.commit();
                     return result;
-                } catch (Exception e) {
+                } catch (Throwable e) {
+                    // Every failure rolls back, errors included: the finally below puts auto-commit back, which commits
+                    // whatever is still open, and an Error used to leave half a transaction committed that way.
                     try {
                         conn.rollback();
                     } catch (java.sql.SQLException rollbackFailed) {
                         throw new RuntimeException("Transaction failed and could not be rolled back : "
                                 + rollbackFailed.getMessage(), e);
                     }
-                    throw e instanceof RuntimeException re ? re
-                            : new RuntimeException("Transaction rolled back : " + e.getMessage(), e);
+                    if (e instanceof RuntimeException re) throw re;
+                    if (e instanceof Error error) throw error;
+                    throw new RuntimeException("Transaction rolled back : " + e.getMessage(), e);
                 } finally {
                     try { conn.setAutoCommit(previous); } catch (java.sql.SQLException ignored) {}
                 }

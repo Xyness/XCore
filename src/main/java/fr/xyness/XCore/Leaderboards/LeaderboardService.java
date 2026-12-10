@@ -35,6 +35,8 @@ public class LeaderboardService {
 
     private final XCore main;
     private final Map<String, Leaderboard> boards = new ConcurrentHashMap<>();
+    /** Who defined each ranking, by its class loader, so the ranking goes with it. */
+    private final Map<String, ClassLoader> owners = new ConcurrentHashMap<>();
     private Object task;
 
     /**
@@ -54,7 +56,27 @@ public class LeaderboardService {
         if (id == null || !SAFE_IDENT.matcher(id).matches()) {
             throw new IllegalArgumentException("Invalid leaderboard id: " + id);
         }
+        try {
+            ClassLoader owner = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE)
+                    .getCallerClass().getClassLoader();
+            if (owner != null) owners.put(id.toLowerCase(), owner);
+        } catch (Throwable ignored) {
+            // Unknown owner: the ranking stays until it is removed by name.
+        }
         return new Leaderboard.Builder(this, id.toLowerCase());
+    }
+
+    /**
+     * Drops every ranking a plugin defined, when it is disabled: they went on refreshing every ten seconds, and the
+     * board of a currency taken out of a plugin stayed for good.
+     *
+     * @param loader The plugin's class loader.
+     */
+    public void removeAllOf(ClassLoader loader) {
+        if (loader == null) return;
+        owners.forEach((id, owner) -> {
+            if (owner == loader && owners.remove(id, owner)) boards.remove(id);
+        });
     }
 
     /**
