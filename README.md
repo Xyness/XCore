@@ -119,7 +119,7 @@ In 1.x the four plugins were addons, loaded by XCore from `plugins/XCore/addons/
 > [!WARNING]
 > Never run XLogin 2.0 on XCore 1.x. It does not load there, and XCore 1.x does not close the server in its place: players get in with no authentication at all. Update XCore to 2.0 in the same stop as the plugins, XCore first.
 
-On that first start, each plugin moves its folder from `plugins/XCore/addons/<name>/` to `plugins/<name>/` with all its settings and data, and says so in the console. When the folder cannot simply be renamed, it is copied, and every file is checked against its original before the old folder goes. If even that fails (a locked file, a full disk), nothing is deleted, the plugin does not start and says why, and the next start tries again. Commands keep their names; only the namespaced forms change, `/xbans:ban` instead of `/xcore:ban`.
+On that first start, each plugin moves its folder from `plugins/XCore/addons/<name>/` to `plugins/<name>/` with all its settings and data, and says so in the console. When the folder cannot be renamed, it is copied, and every file is checked against its original before the old folder goes. If even that fails (a locked file, a full disk), nothing is deleted, the plugin does not start and says why, and the next start tries again. Commands keep their names; only the namespaced forms change, `/xbans:ban` instead of `/xcore:ban`.
 
 XCore can also go in alone, ahead of the plugins: the 1.x addons keep running on XCore 2.0, with a warning in the console, until their 2.0 jar is installed. On a network, update every server and the proxies together. On the dashboard, ops see no change, and staff who are not op need the [new permissions](#dashboard-permissions). Once XCore and XLogin are both on 2.0, a server whose XLogin cannot start [stays closed](https://celestis.dev/plugins/xcore/wiki/upgrading#xlogin-safety) instead of open.
 
@@ -895,7 +895,7 @@ delivery().sendMoney(uuid, "dollar", 250.0, "Vote reward", "XVote");
 delivery().countPending(uuid).thenAccept(count -> ...);
 ```
 
-Money always goes through. An item is only marked as taken once it is really in the inventory, so a full inventory postpones it instead of losing it.
+Money always goes through. An item is only marked as taken once it is in the inventory, so a full inventory postpones it instead of losing it.
 
 **Leaderboards.** Declared once, refreshed on a timer, read from memory.
 
