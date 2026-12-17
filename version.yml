@@ -1,11 +1,9 @@
 # Version
-version: 2.3.1
+version: 2.3.2
 
 # Update date
-date: 10/12/2026
+date: 17/12/2026
 
 # Update notes
 update-notes:
-- "Ready for Minecraft 26.4"
-- "Balances stay right across servers"
-- "Offline payouts work with any economy"
+- "Discord messages wait out Discord's rate limits instead of being lost"
