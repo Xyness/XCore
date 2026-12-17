@@ -1,5 +1,7 @@
 package fr.xyness.XCore.Integrations;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
@@ -13,7 +15,9 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.LongAdder;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 import fr.xyness.XCore.XCore;
 
@@ -37,8 +41,14 @@ public class DiscordNotifier {
     /** How many posts leave per pass, so one addon cannot monopolise the queue. */
     private static final int PER_PASS = 5;
 
-    /** Dropped after this many failed attempts. */
+    /** Dropped after this many failed attempts. A 429 is not one: Discord only asked us to wait. */
     private static final int MAX_ATTEMPTS = 3;
+
+    /**
+     * A post still rate limited this long after it was queued is dropped, so a webhook that Discord
+     * keeps limiting cannot hold it forever.
+     */
+    private static final long RATE_LIMIT_GIVE_UP_MS = 10 * 60_000L;
 
     private final XCore main;
     private final Queue<Post> queue = new ConcurrentLinkedQueue<>();
@@ -96,7 +106,7 @@ public class DiscordNotifier {
         JsonArray embeds = new JsonArray();
         embeds.add(embed.toJson());
         body.add("embeds", embeds);
-        queue.add(new Post(webhookUrl, body.toString(), 0));
+        queue.add(new Post(webhookUrl, body.toString()));
     }
 
     /**
@@ -110,7 +120,7 @@ public class DiscordNotifier {
         JsonObject body = new JsonObject();
         applyIdentity(body);
         body.addProperty("content", content.length() > 2000 ? content.substring(0, 2000) : content);
-        queue.add(new Post(webhookUrl, body.toString(), 0));
+        queue.add(new Post(webhookUrl, body.toString()));
     }
 
     /**
@@ -124,7 +134,7 @@ public class DiscordNotifier {
      */
     public void sendRaw(String webhookUrl, String jsonBody) {
         if (webhookUrl == null || webhookUrl.isBlank() || jsonBody == null || jsonBody.isBlank()) return;
-        queue.add(new Post(webhookUrl, jsonBody, 0));
+        queue.add(new Post(webhookUrl, jsonBody));
     }
 
     private void applyIdentity(JsonObject body) {
@@ -191,11 +201,18 @@ public class DiscordNotifier {
             int code = connection.getResponseCode();
             if (code == 429) {
                 rateLimited.increment();
-                long retryAfter = connection.getHeaderFieldLong("Retry-After", 5);
-                // The header is in seconds on webhooks, but some proxies answer in milliseconds.
-                long waitMs = retryAfter > 1000 ? retryAfter : retryAfter * 1000L;
-                blockedUntil.put(post.url(), System.currentTimeMillis() + Math.min(waitMs, 60_000L));
-                requeue(post);
+                long now = System.currentTimeMillis();
+                long waitMs = retryAfterMillis(connection.getHeaderField("Retry-After"), errorBody(connection));
+                blockedUntil.put(post.url(), now + waitMs);
+                // Waiting is what Discord asked for, not a failure: the post goes back without using
+                // an attempt, unless it has been held up for too long.
+                if (now - post.queuedAt() >= RATE_LIMIT_GIVE_UP_MS) {
+                    failed.increment();
+                    main.logger().sendDebug("Discord webhook still rate limited " + RATE_LIMIT_GIVE_UP_MS / 60_000L
+                            + " minutes after the message was queued: message dropped.");
+                } else {
+                    queue.add(post);
+                }
                 return;
             }
             if (code >= 200 && code < 300) {
@@ -220,7 +237,59 @@ public class DiscordNotifier {
             failed.increment();
             return;
         }
-        queue.add(new Post(post.url(), post.body(), post.attempts() + 1));
+        queue.add(new Post(post.url(), post.body(), post.attempts() + 1, post.queuedAt()));
+    }
+
+    /**
+     * How long Discord asks us to wait after a 429: the Retry-After header, or the {@code retry_after}
+     * field of the body when the header is missing or not a number.
+     *
+     * @param header The Retry-After header, or {@code null}.
+     * @param body   The body of the answer, or {@code null}.
+     * @return The wait in milliseconds, between one second and one minute; five seconds when neither
+     *         gives one.
+     */
+    static long retryAfterMillis(String header, String body) {
+        double value = number(header);
+        if (value < 0) value = bodyRetryAfter(body);
+        if (value < 0) return 5_000L;
+        // In seconds from Discord, but some proxies answer in milliseconds.
+        double waitMs = value > 1000 ? value : value * 1000;
+        return Math.max(1_000L, Math.min((long) Math.ceil(waitMs), 60_000L));
+    }
+
+    /** @return The {@code retry_after} field of a JSON body, or -1 when there is none. */
+    private static double bodyRetryAfter(String body) {
+        if (body == null || body.isBlank()) return -1;
+        try {
+            JsonElement root = JsonParser.parseString(body);
+            if (!root.isJsonObject()) return -1;
+            JsonElement value = root.getAsJsonObject().get("retry_after");
+            return value != null && value.isJsonPrimitive() ? number(value.getAsString()) : -1;
+        } catch (RuntimeException notJson) {
+            // A proxy's HTML page, for instance.
+            return -1;
+        }
+    }
+
+    /** @return The number written in the text, or -1 when there is none or it is negative. */
+    private static double number(String text) {
+        if (text == null) return -1;
+        try {
+            double value = Double.parseDouble(text.trim());
+            return Double.isFinite(value) && value >= 0 ? value : -1;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /** @return The start of an error answer's body, or {@code null} when there is none. */
+    private static String errorBody(HttpURLConnection connection) {
+        try (InputStream in = connection.getErrorStream()) {
+            return in == null ? null : new String(in.readNBytes(4096), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     /** @return A new embed builder. */
@@ -228,8 +297,13 @@ public class DiscordNotifier {
         return new Embed.Builder();
     }
 
-    /** One post waiting to be sent. */
-    private record Post(String url, String body, int attempts) {}
+    /** One post waiting to be sent, with when it was queued. */
+    private record Post(String url, String body, int attempts, long queuedAt) {
+
+        Post(String url, String body) {
+            this(url, body, 0, System.currentTimeMillis());
+        }
+    }
 
     /** A Discord embed. Build one with {@link DiscordNotifier#embed()}. */
     public static final class Embed {

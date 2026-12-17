@@ -700,7 +700,7 @@ public class XCore extends JavaPlugin {
             }
         }
 
-        // ---- Economy (requires Vault) ----
+        // ---- Economy ----
         // Vault is only needed to *publish* the economy to other plugins. Balances, columns,
         // /eco, placeholders and the web module all work without it.
         boolean economyEnabled = config.getBoolean("economy.enabled", true);

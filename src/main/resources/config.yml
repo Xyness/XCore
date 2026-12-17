@@ -157,8 +157,8 @@ integrations:
     username: "XCore"
     avatar-url: ""
 
-# Economy system (built-in, requires Vault)
-# Automatically enabled if Vault is installed, disabled otherwise.
+# Economy system (built-in). It runs with or without Vault: balances, /eco, placeholders and the
+# dashboard work either way. With Vault installed, other plugins can use this economy too.
 economy:
   enabled: true
 
