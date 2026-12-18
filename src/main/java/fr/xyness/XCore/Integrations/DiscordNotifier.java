@@ -6,6 +6,8 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -25,7 +27,8 @@ import fr.xyness.XCore.XCore;
  * Sends messages to Discord webhooks, one queue for the whole installation.
  *
  * <p>Posts are queued and sent from a background task. A webhook that answers 429 is left alone for
- * as long as Discord asks, then its messages go out.</p>
+ * as long as Discord asks, up to an hour, then its messages go out. A message still held up 10 minutes
+ * after it was queued is dropped.</p>
  *
  * <pre>{@code
  * core().discord().send(url, DiscordNotifier.embed()
@@ -46,9 +49,23 @@ public class DiscordNotifier {
 
     /**
      * A post still rate limited this long after it was queued is dropped, so a webhook that Discord
-     * keeps limiting cannot hold it forever.
+     * keeps limiting cannot hold it forever. Checked while the webhook waits too: a long block does not
+     * keep its posts until it ends.
      */
     private static final long RATE_LIMIT_GIVE_UP_MS = 10 * 60_000L;
+
+    /** The wait after a 429 that does not say how long. */
+    private static final long DEFAULT_WAIT_MS = 5_000L;
+
+    /** The shortest wait after a 429. */
+    private static final long MIN_WAIT_MS = 1_000L;
+
+    /**
+     * The longest wait after a 429. Discord or Cloudflare can block an address for an hour after too many
+     * bad requests, and each try during the block is one more: the webhook is left alone for the whole
+     * time they ask, up to this.
+     */
+    private static final long MAX_WAIT_MS = 60 * 60_000L;
 
     private final XCore main;
     private final Queue<Post> queue = new ConcurrentLinkedQueue<>();
@@ -162,7 +179,10 @@ public class DiscordNotifier {
         return rateLimited.sum();
     }
 
-    /** Sends up to {@link #PER_PASS} posts, skipping webhooks that are still rate limited. */
+    /**
+     * Sends up to {@link #PER_PASS} posts, skipping webhooks that are still rate limited and dropping
+     * the posts they have held up for too long.
+     */
     private void drain() {
         if (queue.isEmpty()) return;
         long now = System.currentTimeMillis();
@@ -173,7 +193,9 @@ public class DiscordNotifier {
         while (handled < PER_PASS && (post = queue.poll()) != null) {
             Long until = blockedUntil.get(post.url());
             if (until != null && until > now) {
-                postponed.add(post);
+                // The post waits with its webhook, but an hour's block does not keep it for an hour.
+                if (heldTooLong(post, now)) dropRateLimited();
+                else postponed.add(post);
                 continue;
             }
             handled++;
@@ -202,17 +224,14 @@ public class DiscordNotifier {
             if (code == 429) {
                 rateLimited.increment();
                 long now = System.currentTimeMillis();
-                long waitMs = retryAfterMillis(connection.getHeaderField("Retry-After"), errorBody(connection));
+                String retryAfter = connection.getHeaderField("Retry-After");
+                String resetAfter = connection.getHeaderField("X-RateLimit-Reset-After");
+                long waitMs = retryAfterMillis(retryAfter, errorBody(connection), resetAfter, now);
                 blockedUntil.put(post.url(), now + waitMs);
                 // Waiting is what Discord asked for, not a failure: the post goes back without using
                 // an attempt, unless it has been held up for too long.
-                if (now - post.queuedAt() >= RATE_LIMIT_GIVE_UP_MS) {
-                    failed.increment();
-                    main.logger().sendDebug("Discord webhook still rate limited " + RATE_LIMIT_GIVE_UP_MS / 60_000L
-                            + " minutes after the message was queued: message dropped.");
-                } else {
-                    queue.add(post);
-                }
+                if (heldTooLong(post, now)) dropRateLimited();
+                else queue.add(post);
                 return;
             }
             if (code >= 200 && code < 300) {
@@ -240,22 +259,55 @@ public class DiscordNotifier {
         queue.add(new Post(post.url(), post.body(), post.attempts() + 1, post.queuedAt()));
     }
 
+    /** @return Whether a post has been waiting longer than a rate limit may hold it. */
+    private static boolean heldTooLong(Post post, long now) {
+        return now - post.queuedAt() >= RATE_LIMIT_GIVE_UP_MS;
+    }
+
+    /** Gives up on a post a rate limit has held up for too long. */
+    private void dropRateLimited() {
+        failed.increment();
+        main.logger().sendDebug("Discord webhook still rate limited " + RATE_LIMIT_GIVE_UP_MS / 60_000L
+                + " minutes after the message was queued: message dropped.");
+    }
+
     /**
-     * How long Discord asks us to wait after a 429: the Retry-After header, or the {@code retry_after}
-     * field of the body when the header is missing or not a number.
+     * How long Discord asks us to wait after a 429, all in seconds: the Retry-After header (a number of
+     * seconds, or an HTTP date), else the {@code retry_after} field of the body, else the
+     * X-RateLimit-Reset-After header. The first that can be read wins.
      *
-     * @param header The Retry-After header, or {@code null}.
-     * @param body   The body of the answer, or {@code null}.
-     * @return The wait in milliseconds, between one second and one minute; five seconds when neither
-     *         gives one.
+     * @param retryAfter The Retry-After header, or {@code null}.
+     * @param body       The body of the answer, or {@code null}.
+     * @param resetAfter The X-RateLimit-Reset-After header, or {@code null}.
+     * @param now        The current time in milliseconds, which a date is counted from.
+     * @return The wait in milliseconds, between one second and one hour; five seconds when none of
+     *         them gives one.
      */
-    static long retryAfterMillis(String header, String body) {
-        double value = number(header);
-        if (value < 0) value = bodyRetryAfter(body);
-        if (value < 0) return 5_000L;
-        // In seconds from Discord, but some proxies answer in milliseconds.
-        double waitMs = value > 1000 ? value : value * 1000;
-        return Math.max(1_000L, Math.min((long) Math.ceil(waitMs), 60_000L));
+    static long retryAfterMillis(String retryAfter, String body, String resetAfter, long now) {
+        double seconds = retryAfterSeconds(retryAfter, now);
+        if (seconds < 0) seconds = bodyRetryAfter(body);
+        if (seconds < 0) seconds = number(resetAfter);
+        if (seconds < 0) return DEFAULT_WAIT_MS;
+        double waitMs = Math.min(seconds * 1000, MAX_WAIT_MS);
+        return Math.max(MIN_WAIT_MS, (long) Math.ceil(waitMs));
+    }
+
+    /**
+     * @return The Retry-After header in seconds, whether it gives a delay or a date, or -1 when it gives
+     *         neither.
+     */
+    private static double retryAfterSeconds(String header, long now) {
+        double seconds = number(header);
+        if (seconds >= 0 || header == null) return seconds;
+        try {
+            long at = OffsetDateTime.parse(header.trim(), DateTimeFormatter.RFC_1123_DATE_TIME)
+                    .toInstant().toEpochMilli();
+            // A date already passed means now.
+            return Math.max(0L, at - now) / 1000.0;
+        } catch (RuntimeException notADate) {
+            // Not a date, or a year too far away to count in milliseconds.
+            return -1;
+        }
     }
 
     /** @return The {@code retry_after} field of a JSON body, or -1 when there is none. */
