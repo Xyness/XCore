@@ -141,15 +141,17 @@ web-dashboard:
   # 0 = only while they are on this server. /xcore dashboard revoke <player> closes a player's
   # sessions at once.
   offline-trust-hours: 2
-  # Whether the /api/metrics endpoint is publicly accessible (no auth required)
-  metrics-public: true
-  # Allowed browser origin for the API. Keep "*" only if the dashboard is not
-  # reachable from the internet; otherwise set your panel URL (e.g. https://panel.example.com)
+  # Whether /api/metrics answers without a session: server name, players online, TPS, uptime.
+  # Off by default; turn it on for a status widget on another site.
+  metrics-public: false
+  # Browser origin of another site allowed to call the API. Empty (the default) = none: the
+  # dashboard itself is served from the same address and needs nothing here. "*" = any site.
+  # A single site: its URL (e.g. https://panel.example.com).
   # Several sites calling the API? List their origins separated by commas, e.g.
   # "https://www.example.com,http://localhost:8080": each request then gets its own origin back
   # when it is on the list (exact match: scheme, host and port, no trailing slash), and no CORS
   # header at all otherwise, so the browser keeps the answer from any other site.
-  cors-origin: "*"
+  cors-origin: ""
   # Address /xcore dashboard links to. Leave empty to build it from the server address and the
   # port above; set it when a reverse proxy or a domain sits in front (e.g. https://panel.example.com)
   public-url: ""

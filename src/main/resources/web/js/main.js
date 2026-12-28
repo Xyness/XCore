@@ -135,7 +135,8 @@ function showLogin(message, { keep = false } = {}) {
   forgetModules();
   setAccess(null);
   document.title = t("xcore-dashboard");
-  renderLogin(app, { message, keep, onSuccess: startDashboard });
+  // Signed in from this screen: the strings were read without a session, the core's only.
+  renderLogin(app, { message, keep, onSuccess: (me) => startDashboard(me, true) });
 }
 
 // ---------------------------------------------------------------------------
@@ -192,9 +193,17 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden && Date.now() - accessCheckedAt > 60000) recheckAccess();
 });
 
-async function startDashboard(me) {
+async function startDashboard(me, fromLogin = false) {
   // From the login screen, which checked the token: its answer says what the session may do.
   if (me) setAccess(me);
+  // The plugins' own words are served to a session only: read them now that there is one.
+  if (fromLogin) {
+    try {
+      setStrings(await get("/api/lang"));
+    } catch {
+      // The core's words stay.
+    }
+  }
   accessCheckedAt = Date.now();
   shell = mountShell(app, () => showLogin());
   try {

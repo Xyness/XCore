@@ -685,12 +685,12 @@ public class XCore extends JavaPlugin {
         if (config.getBoolean("web-dashboard.enabled", false)) {
             extractDashboard();
             int webPort = clamp(config.getInt("web-dashboard.port", 8085), 1, 65535, "web-dashboard.port");
-            boolean metricsPublic = config.getBoolean("web-dashboard.metrics-public", true);
+            boolean metricsPublic = config.getBoolean("web-dashboard.metrics-public", false);
 
             // There is no token to configure: /xcore dashboard issues one, scoped to the player who
             // asked and revocable. A key sitting in a config file cannot be either.
             webPanel = new WebPanel(this, getDataFolder(), webPort, metricsPublic,
-                config.getString("web-dashboard.cors-origin", "*"),
+                config.getString("web-dashboard.cors-origin", ""),
                 config.getString("web-dashboard.bind-address", "127.0.0.1"));
             try {
                 webPanel.start();

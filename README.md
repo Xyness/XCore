@@ -69,13 +69,13 @@ Each member of staff sees and does only what their in-game permissions allow, an
 
 <br>
 
-`/xcore dashboard` answers with a link that opens the dashboard signed in, acting with the permissions of the player who asked for it. The token travels in the link's fragment (`/#token=…`), which a browser never sends to a server, so no access log or proxy log records it, and the page strips it from the address bar on arrival. The sidebar shows who is signed in, with a sign-out button.
+`/xcore dashboard` answers with a link that opens the dashboard signed in, acting with the permissions of the player who asked for it. The link carries a one-time code in its fragment (`/#code=…`), which a browser never sends to a server, so no access log or proxy log records it; the page strips it from the address bar and trades it for a session once, within 5 minutes. Clicked again later, the link opens nothing. The sidebar shows who is signed in, with a sign-out button that closes the session on the server too.
 
 Sessions are stored as SHA-256 hashes in `web-sessions.json`, so a copy of that file lets nobody in. A link stays valid for `session-ttl-hours` (24 by default, a week at most: `0`, or more than 168, counts as 168), and a session closes sooner once its owner has been away from the server for `offline-trust-hours`. `/xcore dashboard revoke` closes every session you opened, and `/xcore dashboard revoke <player>` closes someone else's.
 
 Every address is held to 120 requests a minute. Ten failed authentications from the same address within a minute lock it out, but a request carrying a live session still gets through, so a reverse proxy that shows every reader under one address cannot lock a signed-in admin out.
 
-Every response forbids framing (`X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'`) and content sniffing (`X-Content-Type-Options: nosniff`). With several origins in `cors-origin`, each request is answered with its own `Origin` when it is on the list, and with no CORS header otherwise.
+Every response forbids framing (`X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'`) and content sniffing (`X-Content-Type-Options: nosniff`), and the dashboard's own files carry a strict `Content-Security-Policy`: scripts, styles and calls from the dashboard's address only, no inline script. With `cors-origin` empty (the default) no CORS header is sent; with several origins, each request is answered with its own `Origin` when it is on the list, and with no CORS header otherwise. Without a session, `/api/lang` serves XCore's own labels only.
 
 More on the [dashboard settings](https://celestis.dev/plugins/xcore/wiki/configuration#web-dashboard).
 
@@ -372,8 +372,8 @@ web-dashboard:
   bind-address: "127.0.0.1"  # this machine only; "0.0.0.0" = every interface, plain HTTP
   session-ttl-hours: 24    # how long a link stays valid, 168 (a week) at most
   offline-trust-hours: 2   # how long a session lasts while its owner is not on this server, 0 = only while they are
-  metrics-public: true
-  cors-origin: "*"         # one origin, or several separated by commas
+  metrics-public: false    # true = /api/metrics answers without a session
+  cors-origin: ""          # other sites allowed to call the API: none, "*", one origin, or several separated by commas
   public-url: ""           # when a proxy or a domain sits in front
 
 # Answer /plugins with Paper's own list plus a section for the addons in plugins/XCore/addons/,
@@ -1080,17 +1080,19 @@ curl -H "Authorization: Bearer YOUR_SESSION_TOKEN" http://localhost:8085/api/mod
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/lang` | Dashboard strings in the configured language. Public |
+| `GET /api/lang` | Dashboard strings in the configured language. Public: XCore's own strings only without a session |
 | `GET /api/auth` | Whose session the token opens, and what it may open and do |
+| `POST /api/auth/link` | Trades the one-time code of a login link (`{"code"}`) for a session token, once |
+| `POST /api/auth/logout` | Closes the session the request carries |
 | `GET /api/modules` | The web modules the session may open, and their page descriptors |
-| `GET /api/metrics` | Server name, uptime, player count and TPS, public with `metrics-public: true`. Versions, memory, storage and cache figures are added for an authenticated caller |
+| `GET /api/metrics` | Server name, uptime, player count and TPS, also without a session with `metrics-public: true`. Versions, memory, storage and cache figures are added for an authenticated caller |
 | `GET /api/players` | The players list, searchable and paged. Needs `xcore.dashboard.players` |
 | `GET /api/head/<name>.png` | A player's face, fetched once by the server and cached. Public, limited per address, and never holding up the rest of the dashboard |
 | `GET /api/sprite/<material>.png` | An item's icon, drawn once by the server and kept on disk. Public. A request answered `404` with `Cache-Control: no-store` is an icon still being drawn |
 | `GET /api/items` | Every item of the server, with the key of its name in the game's language files, for a form that picks one (2.1) |
 | `GET /api/currencies` | The currencies a price can be set in, and the default one (2.1) |
-| `GET/POST /api/<module>/config/raw` | Read or replace a module's `config.yml`. The YAML is parsed before anything is written, and the plugin is reloaded. Reading needs `xcore.dashboard.config`, and secrets come as `<hidden>`; saving also needs `xcore.dashboard.config.save` and the module's save permission, and is logged with its author |
-| `/api/<name>/...` | Each plugin's own routes |
+| `GET/POST /api/<module>/config/raw` | Read or replace a module's `config.yml`. The YAML is parsed before anything is written, and the plugin is reloaded. The GET gives a `version`; a save that sends it back is refused (409) if the file changed on disk since. Reading needs `xcore.dashboard.config`, and secrets come as `<hidden>`; saving also needs `xcore.dashboard.config.save` and the module's save permission, and is logged with its author |
+| `/api/<name>/...` | Each plugin's own routes. XCore checks the session and the module's permissions before the plugin's handler runs |
 
 Every route is held to the permissions of the session's owner. A request missing one is answered `403`, with the permission named:
 

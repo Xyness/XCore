@@ -115,6 +115,8 @@ public class WebPanel {
 
     /** Dashboard UI strings for the active language, serialised once per (re)load. */
     private volatile String stringsJson = "{}";
+    /** The core's strings alone, served to a caller without a session. */
+    private volatile String coreStringsJson = "{}";
     /** The same strings, read by the server itself: the titles of the pages it puts in Prism's dashboard. */
     private volatile JsonObject strings = new JsonObject();
 
@@ -399,7 +401,9 @@ public class WebPanel {
             this.corsOrigin = null;
             this.corsOrigins = java.util.Set.copyOf(origins);
         } else {
-            this.corsOrigin = origins.isEmpty() || origins.contains("*") ? "*" : origins.get(0);
+            // Empty: no CORS header at all (F15). The dashboard is served by the same origin as the
+            // API and needs none; "*" or a site's origin is set only for another site that calls it.
+            this.corsOrigin = origins.contains("*") ? "*" : origins.isEmpty() ? "" : origins.get(0);
             this.corsOrigins = null;
         }
 
@@ -1029,6 +1033,9 @@ public class WebPanel {
             readBundledStringsInto(json, "lang/web_" + wanted + ".yml");
             if (json.size() == 0) readBundledStringsInto(json, "lang/web_en.yml");
         }
+        // What a caller without a session gets: the core's own words, enough for the login screen,
+        // and nothing that says which plugins are installed (F14).
+        coreStringsJson = json.toString();
 
         // Each addon owns the words its own pages use, and ships them beside its other language
         // files. The core only holds the shared vocabulary, so it wins on the rare overlap.
@@ -3139,15 +3146,16 @@ public class WebPanel {
     /**
      * Handles {@code GET /api/lang} — the dashboard's UI strings.
      *
-     * <p>Deliberately unauthenticated: the login screen needs its own labels before there is any
-     * token to check. The payload is a map of interface labels — it discloses nothing about the
-     * server — and it is still rate limited like every other endpoint.</p>
+     * <p>Answers without a session too: the login screen needs its own labels before there is any
+     * token to check. Without one it gets the core's labels only, which say nothing of the plugins
+     * installed; with one, every module's as well. Rate limited like every other endpoint.</p>
      */
     private void handleLang(HttpExchange exchange) throws IOException {
         addCorsHeaders(exchange);
         if (handlePreflight(exchange)) return;
         if (!rateLimit(exchange)) return;
-        sendJson(exchange, 200, stringsJson);
+        // The plugins' words name the plugins: only for a session.
+        sendJson(exchange, 200, isAuthenticated(exchange) ? stringsJson : coreStringsJson);
     }
 
     /**
@@ -3385,6 +3393,9 @@ public class WebPanel {
 
         String contentType = guessContentType(filePath.toString());
         exchange.getResponseHeaders().set("Content-Type", contentType);
+        // The dashboard runs no inline script and loads nothing from elsewhere: a page that did,
+        // through an injected name or reason, would be stopped by the browser (F16).
+        exchange.getResponseHeaders().set("Content-Security-Policy", DASHBOARD_CSP);
 
         // Held in memory, keyed by modification time, so a page load reads nothing from disk; an
         // edited file is picked up on its next request.
@@ -3722,6 +3733,11 @@ public class WebPanel {
      */
     public void addCorsHeaders(HttpExchange exchange) {
         var headers = exchange.getResponseHeaders();
+        if (corsOrigins == null && corsOrigin.isEmpty()) {
+            // No other site allowed: no CORS header, the browser keeps every answer from them.
+            addSecurityHeaders(exchange);
+            return;
+        }
         if (corsOrigins == null) {
             headers.set("Access-Control-Allow-Origin", corsOrigin);
             if (!"*".equals(corsOrigin)) headers.set("Vary", "Origin");
@@ -3981,6 +3997,10 @@ public class WebPanel {
         result.addProperty("version", hash(yaml));
         sendJson(exchange, 200, result.toString());
     }
+
+    /** The policy of the dashboard's own files: its scripts, styles, fonts and calls, from here only. */
+    static final String DASHBOARD_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
+            + "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
     /** The largest configuration the editor accepts, in bytes: 2 MiB. */
     private static final int MAX_CONFIG_BODY = 2 << 20;
