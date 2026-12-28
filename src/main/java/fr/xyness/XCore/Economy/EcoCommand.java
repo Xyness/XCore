@@ -969,33 +969,19 @@ public class EcoCommand {
         String resolved = resolveCurrency(sender, currencyId);
         if (resolved == null) return;
 
-        api().getPlayersAsync(
-            Bukkit.getOnlinePlayers().stream().map(Player::getUniqueId).toList()
-        ).thenAccept(map -> {
+        // From the whole table, not only the players connected here (it used to be).
+        coinsManager.top(resolved, 10).thenAccept(sorted -> {
             sender.sendMessage(lang().getComponent("eco-top-title", "currency", resolved));
-
-            String colName = coinsManager.col(resolved);
-            var sorted = map.entrySet().stream()
-                .filter(e -> e.getValue().isPresent())
-                .map(e -> e.getValue().get())
-                .sorted((a, b) -> {
-                    Double ca = a.getTargetData(colName, Double.class);
-                    Double cb = b.getTargetData(colName, Double.class);
-                    return Double.compare(cb != null ? cb : 0, ca != null ? ca : 0);
-                })
-                .limit(10)
-                .toList();
 
             if (sorted.isEmpty()) {
                 sender.sendMessage(lang().getComponent("eco-top-empty"));
             } else {
                 for (int i = 0; i < sorted.size(); i++) {
-                    var data = sorted.get(i);
-                    Double c = data.getTargetData(colName, Double.class);
+                    var entry = sorted.get(i);
                     sender.sendMessage(lang().getComponent("eco-top-entry",
                         "rank", String.valueOf(i + 1),
-                        "name", data.getName(),
-                        "balance", coins().format(resolved, c != null ? c : 0)));
+                        "name", entry.name(),
+                        "balance", coins().format(resolved, entry.balance())));
                 }
             }
 

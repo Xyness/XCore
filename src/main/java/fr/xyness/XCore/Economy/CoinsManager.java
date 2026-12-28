@@ -773,6 +773,43 @@ public class CoinsManager {
         }
     }
 
+    /** One line of a balance ranking. */
+    public record TopEntry(UUID playerId, String name, double balance) {}
+
+    /**
+     * The richest players in a currency, from the whole table: online or not, on any server.
+     *
+     * <p>{@code /eco top} used to rank the players connected to this server only.</p>
+     *
+     * @param currencyId The currency.
+     * @param limit      How many lines, at most.
+     * @return A future completing with the ranking, richest first; failing when the database refused.
+     */
+    public CompletableFuture<List<TopEntry>> top(String currencyId, int limit) {
+        String column = col(currencyId);
+        if (!currencies.containsKey(currencyId) || !SAFE_COLUMN.matcher(column).matches()) {
+            return CompletableFuture.completedFuture(List.of());
+        }
+        return CompletableFuture.supplyAsync(() -> {
+            List<TopEntry> rows = new ArrayList<>();
+            try (Connection conn = api().getDataSource().getConnection();
+                 PreparedStatement ps = conn.prepareStatement("SELECT server_uuid, player_name, " + column
+                         + " FROM players WHERE " + column + " IS NOT NULL ORDER BY " + column + " DESC LIMIT ?")) {
+                ps.setInt(1, Math.max(1, limit));
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        UUID id;
+                        try { id = UUID.fromString(rs.getString(1)); } catch (RuntimeException bad) { continue; }
+                        rows.add(new TopEntry(id, rs.getString(2), rs.getDouble(3)));
+                    }
+                }
+            } catch (SQLException e) {
+                throw new java.util.concurrent.CompletionException(e);
+            }
+            return rows;
+        }, plugin.getDbExecutor());
+    }
+
     /**
      * Reads one balance column of one player on a connection the caller holds.
      *
