@@ -60,18 +60,32 @@ public class EconomyWebModule implements WebModule {
     @Override
     public List<WebPage> getPages() {
         return List.of(
+            // Players' balances and payments are player data: the players list's permission (F20).
             new WebPage("balances", "balances", "coins", WebPageSpec.table("/api/economy/balances")
                 .titleKey("economy-balances")
+                .readPermission(WebPanel.PLAYERS_PERMISSION)
                 .dataKeys("balances")
                 .emptyKey("no-data-found")),
+            // Everyone's payments: what /eco history <player> needs in game.
             new WebPage("transactions", "transactions", "scroll-text",
                 WebPageSpec.table("/api/economy/transactions")
                     .titleKey("economy-transactions")
+                    .readPermission(ECONOMY_ADMIN)
                     .dataKeys("transactions")
                     .emptyKey("no-transactions-found")
                     .search("search-by-player")
                     .paged(50))
         );
+    }
+
+    /** What reading everyone's payment history needs in game: {@code /eco history <player>}. */
+    private static final String ECONOMY_ADMIN = "xcore.economy.admin";
+
+    @Override
+    public List<fr.xyness.XCore.Web.WebRoute> getRoutePermissions() {
+        // The history page needs the admin permission; its endpoint, the players list's as well.
+        return List.of(fr.xyness.XCore.Web.WebRoute.of("/api/economy/transactions")
+                .requires(WebPanel.PLAYERS_PERMISSION));
     }
 
     @Override
@@ -91,6 +105,7 @@ public class EconomyWebModule implements WebModule {
     private void handleBalances(HttpExchange exchange) throws IOException {
         webPanel.addCorsHeaders(exchange);
         if (webPanel.handlePreflight(exchange)) return;
+        if (!webPanel.rateLimit(exchange)) return;
         if (!webPanel.authenticate(exchange)) return;
 
         // Parse currency query parameter
@@ -140,6 +155,7 @@ public class EconomyWebModule implements WebModule {
     private void handleCurrencies(HttpExchange exchange) throws IOException {
         webPanel.addCorsHeaders(exchange);
         if (webPanel.handlePreflight(exchange)) return;
+        if (!webPanel.rateLimit(exchange)) return;
         if (!webPanel.authenticate(exchange)) return;
 
         JsonArray arr = new JsonArray();
@@ -164,6 +180,7 @@ public class EconomyWebModule implements WebModule {
     private void handleTransactions(HttpExchange exchange) throws IOException {
         webPanel.addCorsHeaders(exchange);
         if (webPanel.handlePreflight(exchange)) return;
+        if (!webPanel.rateLimit(exchange)) return;
         if (!webPanel.authenticate(exchange)) return;
 
         // Parse query parameters
