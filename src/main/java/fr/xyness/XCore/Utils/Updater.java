@@ -80,7 +80,9 @@ public class Updater {
             connection.setRequestProperty("User-Agent", "Mozilla/5.0 (compatible; XCore/2.0)");
             connection.setRequestMethod("GET");
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream()))) {
-                Yaml yaml = new Yaml();
+                // Plain maps, lists and scalars only, whatever SnakeYAML the server ships: a remote
+                // file can never name a Java class to build (F10).
+                Yaml yaml = new Yaml(new org.yaml.snakeyaml.constructor.SafeConstructor(new org.yaml.snakeyaml.LoaderOptions()));
                 Map<String, Object> data = yaml.load(reader);
                 String response = data.get("version").toString();
                 // Only a *newer* remote version is an update. Comparing for inequality announced
