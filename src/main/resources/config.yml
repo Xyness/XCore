@@ -41,6 +41,13 @@ server-name: "default"
 # and the player's data follows them at their next login.
 migrate-uuid-changes: true
 
+# Whether a row stored under a Mojang (premium) UUID may move to an offline connection that types
+# the same name. Needed when a server switches from online mode to offline mode. On a mixed server
+# (XLogin letting premium players in under their Mojang UUID and the others offline) it would hand
+# a premium player's data to anybody typing their name before XLogin checks them.
+# "auto" (default): allowed only when XLogin is not installed. "true" / "false": always / never.
+migrate-premium-to-offline: "auto"
+
 # Refuse a login when the player's data could not be read (database down, or no answer within 10
 # seconds), with a "try again in a moment" message. Turned off, the player comes in without their
 # data: balance shown as 0, payments to them failing, plugins seeing a player with no row.

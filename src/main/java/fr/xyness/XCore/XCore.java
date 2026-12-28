@@ -121,6 +121,8 @@ public class XCore extends JavaPlugin {
      */
     private volatile boolean migrateUuidChanges = true;
     private volatile boolean refuseLoginWhenDataUnavailable = true;
+    /** {@code migrate-premium-to-offline}: TRUE, FALSE, or null for "auto". */
+    private volatile Boolean premiumToOffline;
     private ExecutorService dbExecutor;
 
     private ExecutorService buildPool(String name, int size) {
@@ -370,6 +372,12 @@ public class XCore extends JavaPlugin {
         logger.setDebug(config.getBoolean("debug", false));
         migrateUuidChanges = config.getBoolean("migrate-uuid-changes", true);
         refuseLoginWhenDataUnavailable = config.getBoolean("refuse-login-when-data-unavailable", true);
+        String premiumSetting = String.valueOf(config.getString("migrate-premium-to-offline", "auto")).trim().toLowerCase(java.util.Locale.ROOT);
+        premiumToOffline = switch (premiumSetting) {
+            case "true", "yes", "on" -> Boolean.TRUE;
+            case "false", "no", "off" -> Boolean.FALSE;
+            default -> null;
+        };
         profiler.setEnabled(config.getBoolean("profiling", false));
 
         // ---- Database (HikariCP) ----
@@ -1241,6 +1249,26 @@ public class XCore extends JavaPlugin {
      * @return {@code true} when the row is migrated.
      */
     public boolean isMigrateUuidChanges() { return migrateUuidChanges; }
+
+    /**
+     * Whether a row stored under a Mojang-issued (version 4) UUID may be moved onto an offline
+     * (version 3) connection that carries the same name.
+     *
+     * <p>That is what switching a server from online to offline mode needs. On a mixed server, where
+     * XLogin lets premium players in under their Mojang UUID and the others under an offline one, it
+     * would hand a premium player's data to anybody typing their name, before XLogin has checked
+     * them. {@code migrate-premium-to-offline: auto} (the default) therefore allows it only when
+     * XLogin is not installed.</p>
+     *
+     * @return {@code true} when such a move is allowed.
+     */
+    public boolean premiumToOfflineMovesAllowed() {
+        Boolean setting = premiumToOffline;
+        if (setting != null) return setting;
+        if (!isAddonEnabled(LOGIN_EXTENSION)) return true;
+        return Bukkit.getPluginManager().getPlugin(LOGIN_EXTENSION) == null
+                && (addonManager == null || !addonManager.foundJarOf(LOGIN_EXTENSION));
+    }
 
     /** @return Whether a login is refused when the player's row could not be read. */
     public boolean isRefuseLoginWhenDataUnavailable() { return refuseLoginWhenDataUnavailable; }

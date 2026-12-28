@@ -502,10 +502,11 @@ public class PlayerListener implements Listener {
      * @param playerId   The UUID connecting.
      * @param playerName The name connecting.
      */
-    private static boolean takenByMojang(PlayerData row, UUID playerId, String playerName) {
+    private boolean takenByMojang(PlayerData row, UUID playerId, String playerName) {
         String stored = row.getName();
         if (stored == null || isCaseVariant(stored, playerName)) return false;
         boolean verified = isMojangIssued(playerId);
+        if (!verified && isMojangIssued(row.getUuid()) && !premiumToOffline(row, playerName)) return false;
         // Its own UUID is a Mojang one, and not this player's: the Mojang UUID stored with it is not
         // what it is.
         if (verified && isMojangIssued(row.getUuid())) return false;
@@ -513,6 +514,22 @@ public class PlayerListener implements Listener {
         // Another name: the same Mojang account renamed — only when the connection proves to be it.
         return verified;
     }
+
+    /**
+     * Whether a premium row may move onto this offline connection (see
+     * {@link XCore#premiumToOfflineMovesAllowed()}); says it once per name when it may not.
+     */
+    private boolean premiumToOffline(PlayerData row, String playerName) {
+        if (core.premiumToOfflineMovesAllowed()) return true;
+        if (refusedPremiumMoves.add(playerName) && refusedPremiumMoves.size() < 10_000) {
+            core.logger().sendInfo("Offline player " + escape(playerName) + " was not given the data of the premium account "
+                    + row.getUuid() + " stored under the same name (migrate-premium-to-offline). Each keeps an account of their own.");
+        }
+        return false;
+    }
+
+    /** Names already reported by {@link #premiumToOffline}. */
+    private final java.util.Set<String> refusedPremiumMoves = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /**
      * Picks, among the rows stored under this name in any spelling, the one that is this player's.
@@ -531,6 +548,8 @@ public class PlayerListener implements Listener {
             if (!playerName.equals(row.getName())) continue;
             // Two Mojang accounts: the name changed hands.
             if (isMojangIssued(playerId) && isMojangIssued(row.getUuid())) continue;
+            // A premium row and an offline connection: only where that move is allowed.
+            if (!isMojangIssued(playerId) && isMojangIssued(row.getUuid()) && !premiumToOffline(row, playerName)) continue;
             String stored = row.getMojangUUID();
             if (!isKnownMojang(stored)) {
                 taken.add(row);
