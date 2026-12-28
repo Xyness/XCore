@@ -493,6 +493,164 @@ public class WebPanel {
         return plain;
     }
 
+    /** How long the code of a login link may wait to be used: five minutes. */
+    public static final long LINK_CODE_MILLIS = 5 * 60_000L;
+
+    /**
+     * A login link not used yet: what the session will be, once its code is exchanged.
+     *
+     * @param ownerId   UUID of the player it was made for.
+     * @param owner     Their name.
+     * @param locale    Their client language, read when the link was made.
+     * @param access    Their dashboard permissions, read when the link was made.
+     * @param readAt    When those were read.
+     * @param expiresAt When the code stops working.
+     */
+    private record PendingLink(java.util.UUID ownerId, String owner, String locale, Access access, long readAt, long expiresAt) {}
+
+    /** Codes of the links handed out and not used yet, as {@code SHA-256(code) -> link}. Memory only. */
+    private final java.util.Map<String, PendingLink> pendingLinks = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Makes the code of a one-time login link (M18). The link opens a session the first time it is
+     * used, within {@link #LINK_CODE_MILLIS}; clicked again, or found later in a chat log or a
+     * browser history, it opens nothing. The session itself lasts as long as one from
+     * {@link #createSession}.
+     *
+     * <p>Runs on the player's thread, like {@link #createSession}: their permissions are read here.</p>
+     *
+     * @param playerId   UUID of the player the link is for.
+     * @param playerName Their name.
+     * @return The code to put in the link ({@code #code=}).
+     * @since 2.3.4
+     */
+    public String createLoginCode(java.util.UUID playerId, String playerName) {
+        org.bukkit.entity.Player player = Bukkit.getPlayer(playerId);
+        String locale = "";
+        try {
+            if (player != null && player.locale() != null) {
+                locale = player.locale().toString().toLowerCase(java.util.Locale.ROOT);
+            }
+        } catch (Throwable ignored) {
+            // The configured language.
+        }
+        Access access = player != null ? accessOf(player) : new Access(java.util.Map.of(), isOperator(playerId));
+        byte[] raw = new byte[24];
+        random.nextBytes(raw);
+        String code = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+        long now = System.currentTimeMillis();
+        pendingLinks.values().removeIf(link -> link.expiresAt() < now);
+        pendingLinks.put(hash(code), new PendingLink(playerId, playerName, locale, access, now, now + LINK_CODE_MILLIS));
+        return code;
+    }
+
+    /**
+     * Handles {@code POST /api/auth/link} with {@code {"code": "..."}}: trades the code of a login
+     * link for a session token, once. A code already used, expired or unknown costs an
+     * authentication attempt, like a wrong token.
+     */
+    private void handleAuthLink(HttpExchange exchange) throws IOException {
+        addCorsHeaders(exchange);
+        if (handlePreflight(exchange)) return;
+        if (!rateLimit(exchange)) return;
+        if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendJson(exchange, 405, "{\"error\":\"Method not allowed\"}");
+            return;
+        }
+        String ip = clientIp(exchange);
+        if (!allow(authAttempts, ip, AUTH_LIMIT)) {
+            sendJson(exchange, 429, "{\"error\":\"Too many authentication attempts\"}");
+            return;
+        }
+        JsonObject body = readJsonBody(exchange, 4096);
+        if (body == null) return;
+        String code = body.has("code") && body.get("code").isJsonPrimitive() ? body.get("code").getAsString().trim() : "";
+        PendingLink link = code.isEmpty() ? null : pendingLinks.remove(hash(code));
+        long now = System.currentTimeMillis();
+        if (link == null || link.expiresAt() < now || !link.access().has(LOGIN_PERMISSION)) {
+            record(authAttempts, ip);
+            sendJson(exchange, 401, "{\"error\":\"This login link was already used or has expired\",\"link\":\"spent\"}");
+            return;
+        }
+        authAttempts.remove(ip);
+        byte[] raw = new byte[32];
+        random.nextBytes(raw);
+        String plain = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+        sessions.put(hash(plain), new Session(link.owner(), link.ownerId().toString(),
+                now + sessionHours * 3_600_000L, link.locale(), link.access(), link.readAt()));
+        pruneSessions();
+        saveSessionsSoon();
+        JsonObject out = new JsonObject();
+        out.addProperty("token", plain);
+        sendJson(exchange, 200, out.toString());
+    }
+
+    /**
+     * Handles {@code POST /api/auth/logout}: closes the session the request carries, and only that
+     * one. The dashboard's logout button calls it before forgetting the token, so a session left on
+     * a shared computer is really closed. Answers 200 whether or not the session was still open.
+     */
+    private void handleLogout(HttpExchange exchange) throws IOException {
+        addCorsHeaders(exchange);
+        if (handlePreflight(exchange)) return;
+        if (!rateLimit(exchange)) return;
+        if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendJson(exchange, 405, "{\"error\":\"Method not allowed\"}");
+            return;
+        }
+        String auth = exchange.getRequestHeaders().getFirst("Authorization");
+        if (auth != null && auth.startsWith("Bearer ") && auth.length() > 7) {
+            Session closed = sessions.remove(hash(auth.substring(7)));
+            if (closed != null) {
+                saveSessionsSoon();
+                logger.sendDebug("Dashboard session of " + closed.owner() + " closed by logout.");
+            }
+        }
+        sendJson(exchange, 200, "{\"success\":true}");
+    }
+
+    /**
+     * Reads a request's JSON object body, refusing one larger than {@code maxBytes}. Answers 413 to a
+     * body too large and 400 to one that is not a JSON object; the caller then stops.
+     *
+     * <p>For modules too: a body read without a limit lets a single request fill the memory.</p>
+     *
+     * @param exchange The HTTP exchange.
+     * @param maxBytes The largest body accepted, in bytes.
+     * @return The body, or {@code null} once an error has been sent.
+     * @throws IOException If an I/O error occurs while answering.
+     * @since 2.3.4
+     */
+    public JsonObject readJsonBody(HttpExchange exchange, int maxBytes) throws IOException {
+        String declared = exchange.getRequestHeaders().getFirst("Content-Length");
+        if (declared != null) {
+            try {
+                if (Long.parseLong(declared.trim()) > maxBytes) {
+                    sendJson(exchange, 413, "{\"error\":\"Request body too large\"}");
+                    return null;
+                }
+            } catch (NumberFormatException ignored) {
+                // Read and counted below.
+            }
+        }
+        byte[] data;
+        try (java.io.InputStream in = exchange.getRequestBody()) {
+            data = in.readNBytes(maxBytes + 1);
+        }
+        if (data.length > maxBytes) {
+            sendJson(exchange, 413, "{\"error\":\"Request body too large\"}");
+            return null;
+        }
+        try {
+            com.google.gson.JsonElement parsed = JsonParser.parseString(new String(data, StandardCharsets.UTF_8));
+            if (parsed.isJsonObject()) return parsed.getAsJsonObject();
+        } catch (RuntimeException ignored) {
+            // Answered below.
+        }
+        sendJson(exchange, 400, "{\"error\":\"Invalid JSON body\"}");
+        return null;
+    }
+
     /**
      * Reads a connected player's dashboard permissions: every node of the current {@link Rules},
      * and whether they are an operator. Runs on that player's thread.
@@ -786,6 +944,27 @@ public class WebPanel {
             return new Access(java.util.Map.copyOf(nodes), op);
         }
         return isOperator(id) ? new Access(java.util.Map.of(), true) : null;
+    }
+
+    /** Set while a write of the sessions is waiting to run, so a burst of changes writes once. */
+    private final java.util.concurrent.atomic.AtomicBoolean sessionsSavePending = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * Writes the sessions off the calling thread, once for any number of calls made before the
+     * write starts. The file is read only at start, so a write a moment late loses nothing.
+     */
+    private void saveSessionsSoon() {
+        if (!sessionsSavePending.compareAndSet(false, true)) return;
+        Runnable write = () -> {
+            sessionsSavePending.set(false);
+            saveSessions();
+        };
+        try {
+            main.schedulerAdapter().runAsyncTask(write);
+        } catch (Throwable notNow) {
+            // The plugin is stopping and takes no task: written here instead.
+            write.run();
+        }
     }
 
     /** Synchronised: the command thread, the HTTP threads and the refresh all write it. */
@@ -1122,6 +1301,8 @@ public class WebPanel {
         server.createContext("/api/head/", this::handleHead);
         server.createContext("/api/mclang", this::handleMinecraftLang);
         server.createContext("/api/auth", this::handleAuth);
+        server.createContext("/api/auth/link", this::handleAuthLink);
+        server.createContext("/api/auth/logout", this::handleLogout);
         server.createContext("/api/modules", this::handleModules);
         server.createContext("/api/metrics", this::handleMetrics);
         server.createContext("/api/players", this::handlePlayers);

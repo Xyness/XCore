@@ -8,7 +8,7 @@
 import { h, icon, brandMark, swap, setVar } from "../lib/dom.js";
 import { attachLens } from "../lib/glass.js";
 import { t } from "../lib/i18n.js";
-import { token } from "../lib/api.js";
+import { token, post } from "../lib/api.js";
 import { allModules, markOf, pageIcon, pageName, moduleHref, pageHref } from "../lib/modules.js";
 import { onMetrics, tpsState } from "../lib/metrics.js";
 import { canSeePlayers, signedInAs } from "../lib/access.js";
@@ -53,9 +53,18 @@ export function mountShell(root, onLogout) {
     icon("x")
   );
 
+  // The server closes the session first, so the token is worth nothing wherever else it was
+  // copied; the screen goes back to the login whatever the answer.
+  let leaving = false;
   const logout = () => {
-    token.clear();
-    onLogout();
+    if (leaving) return;
+    leaving = true;
+    post("/api/auth/logout")
+      .catch(() => {})
+      .finally(() => {
+        token.clear();
+        onLogout();
+      });
   };
   // Who is signed in, now that each member of staff sees the dashboard their own permissions
   // open; signing out shrinks to its icon beside the name. A session tied to nobody keeps the

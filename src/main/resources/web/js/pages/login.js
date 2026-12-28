@@ -6,7 +6,7 @@
 
 import { h, icon, brandMark, swap } from "../lib/dom.js";
 import { attachLens } from "../lib/glass.js";
-import { get, token, ApiError } from "../lib/api.js";
+import { get, post, token, ApiError } from "../lib/api.js";
 import { t } from "../lib/i18n.js";
 
 /** The hint names the command; it reads better set as code wherever the translation keeps it. */
@@ -52,6 +52,8 @@ export function renderLogin(root, { message = "", keep = false, onSuccess }) {
     // The whole link pasted rather than its token: take the token out of it.
     const fromLink = /[?&#]token=([^&#\s]+)/.exec(value);
     if (fromLink) value = decodeURIComponent(fromLink[1]);
+    // A link from /xcore dashboard carries a one-time code, traded here for the token.
+    const fromCode = fromLink ? null : /[?&#]code=([^&#\s]+)/.exec(value);
     if (!value) {
       showError(t("please-enter-a-token"));
       input.focus();
@@ -59,6 +61,21 @@ export function renderLogin(root, { message = "", keep = false, onSuccess }) {
     }
     submit.disabled = true;
     swap(submit, h("span", { class: "spin", "aria-hidden": "true" }), h("span", { text: t("connect") }));
+    if (fromCode) {
+      try {
+        const traded = await post("/api/auth/link", { code: decodeURIComponent(fromCode[1]) });
+        value = traded && traded.token ? traded.token : "";
+      } catch {
+        value = "";
+      }
+      if (!value) {
+        submit.disabled = false;
+        swap(submit, h("span", { text: t("connect") }), icon("arrow-right"));
+        showError(t("link-spent"));
+        input.select();
+        return;
+      }
+    }
     token.set(value);
     try {
       // The answer also says what this session may open: the dashboard starts from it.

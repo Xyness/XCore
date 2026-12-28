@@ -51,9 +51,9 @@ function dropEarly() {
 }
 
 // The token index.html read, for a browser that refuses storage: the session then lasts as long
-// as the page.
-let memory = (window.__xcore && window.__xcore.token) || "";
-const current = () => token.get() || memory;
+// as the page. Read when needed: index.html may still be trading a link's code for it.
+let memory = null;
+const current = () => token.get() || (memory !== null ? memory : (window.__xcore && window.__xcore.token) || "");
 
 export class ApiError extends Error {
   /**

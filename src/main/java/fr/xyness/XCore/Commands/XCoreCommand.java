@@ -740,10 +740,13 @@ public class XCoreCommand {
         if (sender instanceof Player player && !player.hasPermission(WebPanel.LOGIN_PERMISSION)) {
             send(sender, "dashboard-login-denied", "permission", WebPanel.LOGIN_PERMISSION);
         } else if (sender instanceof Player player) {
-            String session = core.getWebPanel().createSession(player.getUniqueId(), player.getName());
+            // A one-time code rather than the session token: the link opens a session once, within
+            // five minutes, and is worth nothing after that, wherever it ends up.
+            String code = core.getWebPanel().createLoginCode(player.getUniqueId(), player.getName());
             // As the panel applies it: a setting of 0 or past the maximum is a week.
             long ttl = core.getWebPanel().sessionHours();
-            send(sender, "dashboard-login", "url", tagSafe(url + "/#token=" + session));
+            send(sender, "dashboard-login", "url", tagSafe(url + "/#code=" + code));
+            send(sender, "dashboard-login-once", "minutes", String.valueOf(WebPanel.LINK_CODE_MILLIS / 60_000L));
             send(sender, "dashboard-login-ttl", "hours", String.valueOf(ttl));
             send(sender, "dashboard-login-away", "away", core.getWebPanel().offlineTrustLabel());
             send(sender, "dashboard-login-revoke");

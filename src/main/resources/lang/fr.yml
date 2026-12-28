@@ -119,6 +119,7 @@ dashboard-address: " <yellow>▸ <white>Adresse : <click:open_url:'{url}'><hover
 dashboard-modules: " <yellow>▸ <white>Modules : <hover:show_text:'{list}'><gray>{count} enregistré(s)</hover>"
 dashboard-modules-none: "<gray>Aucun module enregistré"
 dashboard-login: " <yellow>▸ <white>Connexion : <click:open_url:'{url}'><hover:show_text:'<green>Clique pour ouvrir le dashboard, déjà connecté'><green>[ouvrir le dashboard]</green></hover></click>"
+dashboard-login-once: "   <yellow>· <white>Le lien ne sert qu'une fois, dans les <gray>{minutes} min<white>."
 dashboard-login-ttl: "   <yellow>· <white>Le lien te connecte pendant <gray>{hours}h<white>. Garde-le pour toi."
 dashboard-login-away: "   <yellow>· <white>Il se ferme quand tu as quitté ce serveur depuis <gray>{away}<white> : ton rang est vérifié ici."
 dashboard-login-revoke: "   <yellow>· <white>Envoyé au mauvais endroit ? <click:run_command:'/xcore dashboard revoke'><hover:show_text:'<gray>Clique pour exécuter'><gray>/xcore dashboard revoke</gray></hover></click>"

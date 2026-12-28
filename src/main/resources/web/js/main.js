@@ -234,8 +234,12 @@ async function boot() {
   const skip = document.querySelector(".skip");
   if (skip) skip.textContent = t("skip-to-content");
 
+  // A link's one-time code is being traded for a token by index.html: wait for it.
+  const early = window.__xcore || {};
+  if (early.ready) await early.ready;
   if (!token.get()) {
-    showLogin();
+    // Clicked a second time, or too late: the code opens nothing any more.
+    showLogin(early.linkSpent ? t("link-spent") : "");
     return;
   }
   let me;

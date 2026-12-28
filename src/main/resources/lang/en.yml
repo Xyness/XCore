@@ -118,6 +118,7 @@ dashboard-address: " <yellow>▸ <white>Address: <click:open_url:'{url}'><hover:
 dashboard-modules: " <yellow>▸ <white>Modules: <hover:show_text:'{list}'><gray>{count} registered</hover>"
 dashboard-modules-none: "<gray>No module registered"
 dashboard-login: " <yellow>▸ <white>Log in: <click:open_url:'{url}'><hover:show_text:'<green>Click to open the dashboard, already logged in'><green>[open the dashboard]</green></hover></click>"
+dashboard-login-once: "   <yellow>· <white>The link works once, within <gray>{minutes} min<white>."
 dashboard-login-ttl: "   <yellow>· <white>The link logs you in for <gray>{hours}h<white>. Keep it to yourself."
 dashboard-login-away: "   <yellow>· <white>It closes once you have been away from this server for <gray>{away}<white>: your rank is checked here."
 dashboard-login-revoke: "   <yellow>· <white>Sent it to the wrong place? <click:run_command:'/xcore dashboard revoke'><hover:show_text:'<gray>Click to run'><gray>/xcore dashboard revoke</gray></hover></click>"
