@@ -50,6 +50,15 @@ public class NetworkRegistry {
     /** Where each player was last seen, by UUID. */
     private final Map<UUID, String> locations = new ConcurrentHashMap<>();
 
+    /**
+     * When each remote player's arrival was last heard of (System.nanoTime), so that a heartbeat
+     * written just before it does not take them off the list again.
+     */
+    private final Map<UUID, Long> arrivedAt = new ConcurrentHashMap<>();
+
+    /** Past this many players a heartbeat does not list them: the join and quit notices alone are used. */
+    private static final int MAX_LISTED_PLAYERS = 5000;
+
     private Object task;
     private volatile long heartbeatSeconds = 10;
 
@@ -189,6 +198,15 @@ public class NetworkRegistry {
         payload.addProperty("max", self.maximum());
         payload.addProperty("tps", Math.round(self.tps() * 100) / 100.0);
         payload.addProperty("version", self.version());
+        // Who is here, so that the others can rebuild where each player is: a server that started
+        // after a player joined never heard of them, and a quit notice lost on the way (Redis
+        // Pub/Sub keeps nothing) left a player "online" for good. Older servers ignore the field.
+        java.util.Collection<? extends Player> online = Bukkit.getOnlinePlayers();
+        if (online.size() <= MAX_LISTED_PLAYERS) {
+            com.google.gson.JsonArray players = new com.google.gson.JsonArray();
+            for (Player player : online) players.add(player.getUniqueId().toString());
+            payload.add("players", players);
+        }
         main.getSyncManager().publish(CHANNEL, new SyncMessage(HEARTBEAT, selfName, payload.toString()));
     }
 
@@ -217,6 +235,9 @@ public class NetworkRegistry {
                             json.has("tps") ? json.get("tps").getAsDouble() : 20.0,
                             json.has("version") ? json.get("version").getAsString() : "",
                             System.currentTimeMillis(), false));
+                    if (json.has("players") && json.get("players").isJsonArray()) {
+                        reconcile(name, json.getAsJsonArray("players"));
+                    }
                 } catch (Exception ignored) {
                     // A heartbeat we cannot read tells us the server is alive and nothing else.
                     servers.put(name, new ServerInfo(name, 0, 0, 20.0, "", System.currentTimeMillis(), false));
@@ -224,19 +245,52 @@ public class NetworkRegistry {
             }
             case PLAYER_JOIN -> {
                 UUID uuid = parse(message.key());
-                if (uuid != null) locations.put(uuid, message.payload());
+                if (uuid != null) {
+                    locations.put(uuid, message.payload());
+                    arrivedAt.put(uuid, System.nanoTime());
+                }
             }
             case PLAYER_QUIT -> {
                 UUID uuid = parse(message.key());
                 // Only forget the player if they are still recorded on the server that just lost
                 // them: on a proxy switch the arrival often lands before the departure.
-                if (uuid != null) locations.remove(uuid, message.payload());
+                if (uuid != null && locations.remove(uuid, message.payload())) arrivedAt.remove(uuid);
             }
             case GOODBYE -> {
                 servers.remove(message.key());
                 locations.values().removeIf(server -> server.equals(message.key()));
+                arrivedAt.keySet().retainAll(locations.keySet());
             }
             default -> {}
+        }
+    }
+
+    /**
+     * Brings the players recorded on a server in line with the list its heartbeat carries.
+     *
+     * <p>A listed player nobody else holds is put on that server; a player recorded there and not
+     * listed is taken off, unless their arrival was heard of within the last two heartbeats (the
+     * heartbeat may have been written before it). A player recorded on another server is left
+     * where they are: on a switch, the newer notice wins.</p>
+     *
+     * @param server  The server that sent the heartbeat.
+     * @param players Its connected players' UUIDs.
+     */
+    void reconcile(String server, com.google.gson.JsonArray players) {
+        java.util.Set<UUID> listed = new java.util.HashSet<>();
+        for (var element : players) {
+            UUID uuid = element.isJsonPrimitive() ? parse(element.getAsString()) : null;
+            if (uuid != null) listed.add(uuid);
+        }
+        for (UUID uuid : listed) locations.putIfAbsent(uuid, server);
+        long grace = java.util.concurrent.TimeUnit.SECONDS.toNanos(heartbeatSeconds * 2);
+        long now = System.nanoTime();
+        for (Map.Entry<UUID, String> entry : locations.entrySet()) {
+            UUID uuid = entry.getKey();
+            if (!server.equals(entry.getValue()) || listed.contains(uuid)) continue;
+            Long arrived = arrivedAt.get(uuid);
+            if (arrived != null && now - arrived < grace) continue;
+            if (locations.remove(uuid, server)) arrivedAt.remove(uuid);
         }
     }
 
