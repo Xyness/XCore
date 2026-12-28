@@ -1077,6 +1077,10 @@ public class WebPanel {
      * {@code offline-trust-hours}, or from whether they are an operator when there is none. Prism's console
      * ({@code playerId} null), which is no player, may do what an operator may.
      *
+     * <p>Prism's dashboard API names its reader, nothing more: the bridge ties a Prism account to the
+     * Minecraft player of exactly that name (case included). A Prism account must therefore carry the
+     * name of the player it belongs to; Prism shows these pages only to those who manage the server.</p>
+     *
      * @param playerId   The player reading Prism's dashboard, or {@code null} for its console.
      * @param playerName Their name, the author of what they do.
      * @return The token, or {@code null} when the player may not use the dashboard ({@value #LOGIN_PERMISSION}).
@@ -1091,8 +1095,10 @@ public class WebPanel {
             access = new Access(java.util.Map.of(), true);
         } else {
             org.bukkit.entity.Player player = Bukkit.getPlayer(playerId);
-            if (player != null) {
-                access = accessOf(player);
+            // Read on the player's own thread (F21): Prism asks from a thread of its own.
+            Access read = player == null ? null : accessOnOwnThread(player);
+            if (read != null) {
+                access = read;
                 try {
                     if (player.locale() != null) locale = player.locale().toString().toLowerCase(java.util.Locale.ROOT);
                 } catch (Throwable ignored) {
@@ -1123,6 +1129,36 @@ public class WebPanel {
         bridgeSessions.put(hash(plain), new Session(playerId == null ? playerName + " (Prism)" : playerName, ownerId,
                 now + sessionHours * 3_600_000L, locale, access, readAt));
         return plain;
+    }
+
+    /**
+     * A connected player's dashboard permissions, read on the thread that owns them: here when this
+     * is that thread, otherwise on it, waited for two seconds at most. {@code null} when they could
+     * not be read so: the caller goes on from the last reading. Never waits from a tick thread.
+     */
+    private Access accessOnOwnThread(org.bukkit.entity.Player player) {
+        try {
+            if (Bukkit.isOwnedByCurrentRegion(player)) return accessOf(player);
+        } catch (Throwable ignored) {
+            // An older platform: asked through the scheduler below.
+        }
+        if (Bukkit.isPrimaryThread()) return null;
+        java.util.concurrent.CompletableFuture<Access> read = new java.util.concurrent.CompletableFuture<>();
+        try {
+            main.schedulerAdapter().runEntityTask(player, () -> {
+                try {
+                    read.complete(player.isOnline() ? accessOf(player) : null);
+                } catch (Throwable e) {
+                    read.complete(null);
+                }
+            });
+            return read.get(2, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** Closes a session of {@link #createBridgeSession}, which the bridge has replaced. */
