@@ -10,6 +10,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -180,6 +181,31 @@ public class XCore extends JavaPlugin {
     private FileConfiguration addonsConfig;
     private File addonsFile;
 
+    /**
+     * The switches of addons.yml as last read or written, replaced whole (F11): the sync threads and
+     * PlaceholderAPI read them while a plugin may be registering its own. {@code addonsConfig} itself,
+     * not thread-safe, is only touched under {@link #addonsLock}.
+     */
+    private volatile Map<String, Boolean> addonSwitches = Map.of();
+    private volatile Map<String, Boolean> syncSwitches = Map.of();
+    private final Object addonsLock = new Object();
+
+    /** Copies the switches out of addons.yml; called under {@link #addonsLock}. */
+    private void snapshotSwitches() {
+        addonSwitches = switchesOf("addons");
+        syncSwitches = switchesOf("sync-addons");
+    }
+
+    private Map<String, Boolean> switchesOf(String section) {
+        org.bukkit.configuration.ConfigurationSection found = addonsConfig.getConfigurationSection(section);
+        if (found == null) return Map.of();
+        Map<String, Boolean> out = new java.util.HashMap<>();
+        for (String key : found.getKeys(false)) {
+            if (found.isBoolean(key)) out.put(key, found.getBoolean(key));
+        }
+        return Map.copyOf(out);
+    }
+
     /** Where {@code addons.yml} stops being YAML and why, or {@code null} when it was read. */
     private volatile String addonsProblem;
 
@@ -244,6 +270,9 @@ public class XCore extends JavaPlugin {
         this.addonsProblem = fr.xyness.XCore.Utils.YamlFiles.problem(addonsFile);
         this.addonsConfig = addonsProblem == null
                 ? YamlConfiguration.loadConfiguration(addonsFile) : new YamlConfiguration();
+        synchronized (addonsLock) {
+            snapshotSwitches();
+        }
 
         // Load addons early so their onLoad() runs during server load phase
         // (allows addons to hook into Netty, register protocol handlers, etc.)
@@ -1524,7 +1553,7 @@ public class XCore extends JavaPlugin {
      */
     public boolean isSyncEnabledFor(String addonName) {
         return getConfig().getBoolean("cross-server.enabled", false)
-            && addonsConfig.getBoolean("sync-addons." + addonName, false);
+            && syncSwitches.getOrDefault(addonName, false);
     }
 
     /**
@@ -1533,9 +1562,12 @@ public class XCore extends JavaPlugin {
      */
     public void registerAddonToggle(String addonName) {
         String path = "addons." + addonName;
-        if (!addonsConfig.contains(path)) {
-            addonsConfig.set(path, true);
-            dataConfigDirty = true;
+        synchronized (addonsLock) {
+            if (!addonsConfig.contains(path)) {
+                addonsConfig.set(path, true);
+                dataConfigDirty = true;
+                snapshotSwitches();
+            }
         }
     }
 
@@ -1543,7 +1575,7 @@ public class XCore extends JavaPlugin {
      * @return Whether the given addon is enabled.
      */
     public boolean isAddonEnabled(String addonName) {
-        return addonsConfig.getBoolean("addons." + addonName, true);
+        return addonSwitches.getOrDefault(addonName, true);
     }
 
     /**
@@ -1552,9 +1584,12 @@ public class XCore extends JavaPlugin {
      */
     public void registerSyncAddon(String addonName) {
         String path = "sync-addons." + addonName;
-        if (!addonsConfig.contains(path)) {
-            addonsConfig.set(path, false);
-            dataConfigDirty = true;
+        synchronized (addonsLock) {
+            if (!addonsConfig.contains(path)) {
+                addonsConfig.set(path, false);
+                dataConfigDirty = true;
+                snapshotSwitches();
+            }
         }
     }
 
@@ -1562,11 +1597,13 @@ public class XCore extends JavaPlugin {
     public void saveDataConfig() {
         // Not over a file that could not be read: what is in memory is not what it holds.
         if (addonsProblem != null) return;
-        try {
-            addonsConfig.save(addonsFile);
-            dataConfigDirty = false;
+        synchronized (addonsLock) {
+            try {
+                addonsConfig.save(addonsFile);
+                dataConfigDirty = false;
+            }
+            catch (IOException e) { logger.sendError("Failed to save addons.yml: " + e.getMessage()); }
         }
-        catch (IOException e) { logger.sendError("Failed to save addons.yml: " + e.getMessage()); }
     }
 
     /**
