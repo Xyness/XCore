@@ -81,6 +81,16 @@ public class SyncManager {
     private java.util.concurrent.ScheduledExecutorService flusher;
 
     private volatile SyncTransport transport;
+
+    /** Received messages, run in order per channel and key (see {@link OrderedLanes}). */
+    private final OrderedLanes lanes;
+
+    /** Signs outgoing messages and checks incoming ones when {@code cross-server.secret} is set. */
+    private volatile SyncSigner signer = new SyncSigner(null);
+
+    /** When an unsigned or wrongly signed message was last reported, to say it once a minute at most. */
+    private final java.util.concurrent.atomic.AtomicLong lastRejectReport = new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.LongAdder rejected = new java.util.concurrent.atomic.LongAdder();
     private final LogCallback logDebug;
     private final LogCallback logWarning;
     private final LogCallback logError;
@@ -145,6 +155,29 @@ public class SyncManager {
         this.logDebug = logDebug != null ? logDebug : msg -> {};
         this.logWarning = logWarning != null ? logWarning : msg -> {};
         this.logError = logError != null ? logError : msg -> {};
+        this.lanes = new OrderedLanes(executor, 8);
+    }
+
+    /**
+     * Sets the key shared by the servers of the network ({@code cross-server.secret}). Blank keeps
+     * the messages unsigned and accepts every message, as before. Set, it signs every message this
+     * server sends and drops every message without the right signature: set the same key on every
+     * server.
+     *
+     * @param secret The shared key, or blank.
+     */
+    public void setSecret(String secret) {
+        this.signer = new SyncSigner(secret);
+    }
+
+    /** @return Whether messages are signed and checked ({@code cross-server.secret} set). */
+    public boolean isSigning() {
+        return signer.enabled();
+    }
+
+    /** @return How many messages were dropped for a missing or wrong signature. */
+    public long rejectedMessages() {
+        return rejected.sum();
     }
 
     /**
@@ -264,6 +297,7 @@ public class SyncManager {
         json.addProperty("k", message.key() == null ? "" : message.key());
         json.addProperty("p", message.payload() == null ? "" : message.payload());
         if (targetServer != null && !targetServer.isBlank()) json.addProperty("t", targetServer);
+        signer.sign(json);
 
         outgoing.add(json);
         // A purge or an import produces thousands of these in a row; letting them pile up for a
@@ -387,6 +421,18 @@ public class SyncManager {
 
     /** Delivers one decoded message to its channel. */
     private void handleOne(JsonObject json) {
+        if (!signer.verify(json)) {
+            rejected.increment();
+            long now = System.currentTimeMillis();
+            long last = lastRejectReport.get();
+            if (now - last >= 60_000 && lastRejectReport.compareAndSet(last, now)) {
+                String from = json.has("s") && json.get("s").isJsonPrimitive() ? json.get("s").getAsString() : "unknown";
+                logWarning.log(net.kyori.adventure.text.minimessage.MiniMessage.miniMessage().escapeTags(
+                        "Dropped a sync message from \"" + from + "\" with a missing or wrong signature ("
+                        + rejected.sum() + " so far). Every server of the network needs the same cross-server.secret."));
+            }
+            return;
+        }
         String sourceServerId = json.has("s") ? json.get("s").getAsString() : "";
         String channelName = json.has("c") ? json.get("c").getAsString() : "";
         String action = json.has("a") ? json.get("a").getAsString() : "";
@@ -420,7 +466,9 @@ public class SyncManager {
         }
 
         SyncMessage message = new SyncMessage(action, key, payload);
-        executor.execute(() -> {
+        // In order for the same channel and key: two messages about one entry used to run side by
+        // side on the pool, and could finish in the wrong order.
+        lanes.execute(channelName + '\u0000' + key, () -> {
             try {
                 channel.listener().onMessage(message);
                 logDebug.log("Sync received on '" + channelName + "' : " + action + " for " + key + ".");

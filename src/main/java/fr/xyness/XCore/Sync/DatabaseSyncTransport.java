@@ -134,14 +134,14 @@ class DatabaseSyncTransport implements SyncManager.SyncTransport {
                         String message = rs.getString("message");
                         if (id > lastSeenId.get()) lastSeenId.set(id);
 
-                        // Dispatch to handler on the provided executor
-                        handlerExecutor.execute(() -> {
-                            try {
-                                callback.onRawMessage(message);
-                            } catch (Exception e) {
-                                logError.log("Error dispatching DB sync message id=" + id + " : " + e.getMessage());
-                            }
-                        });
+                        // Handed over here, in id order: the manager only decodes it and queues it on
+                        // its ordered lanes. Dispatched to the pool one by one, two rows about the same
+                        // entry could be handled in the wrong order.
+                        try {
+                            callback.onRawMessage(message);
+                        } catch (Exception e) {
+                            logError.log("Error dispatching DB sync message id=" + id + " : " + e.getMessage());
+                        }
                     }
                 }
             }

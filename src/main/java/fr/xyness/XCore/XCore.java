@@ -615,6 +615,8 @@ public class XCore extends JavaPlugin {
             logger::sendDebug, logger::sendWarning, logger::sendError
         );
 
+        syncManager.setSecret(config.getString("cross-server.secret", ""));
+
         // XCore's own channel. CACHE_CLEAR follows a bulk write such as /eco resetall, PLAYER_UPDATE
         // names the players whose row just changed so the other servers drop their copy.
         syncManager.registerChannel(SYNC_CHANNEL, SYNC_PROTOCOL, message -> {

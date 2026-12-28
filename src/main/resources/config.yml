@@ -76,6 +76,13 @@ cross-server:
   # "which server is this player on", and messages addressed to one server in particular.
   heartbeat-seconds: 10
 
+  # Key shared by every server of the network, to sign the sync messages. Empty (the default):
+  # messages are not signed, and anybody able to write to Redis or to the xcore_sync table can make
+  # every server act on a message of their own. Set a long random value, the SAME on every server
+  # once they all run this version: messages without the right signature are then dropped. Also
+  # protect Redis itself with a password (above) or an ACL. Read at startup.
+  secret: ""
+
   # Sync settings
   sync:
     # Poll interval in seconds (fallback if Redis unavailable)

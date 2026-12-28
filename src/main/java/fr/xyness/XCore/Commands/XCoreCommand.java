@@ -416,6 +416,10 @@ public class XCoreCommand {
         out.append("  Sync         : ").append(core.getSyncManager() != null && core.getSyncManager().isRunning()
                 ? "running (" + (core.getJedisPool() != null ? "redis" : "database") + ")" : "off").append('\n');
         out.append("  Server name  : ").append(core.getServerName()).append('\n');
+        if (core.getSyncManager() != null) {
+            out.append("  Sync signing : ").append(core.getSyncManager().isSigning() ? "on" : "off (cross-server.secret empty)")
+               .append(", ").append(core.getSyncManager().rejectedMessages()).append(" message(s) dropped\n");
+        }
         out.append('\n');
 
         out.append("[Caches]\n");
