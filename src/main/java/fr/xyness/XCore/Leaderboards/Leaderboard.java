@@ -19,6 +19,7 @@ public class Leaderboard {
     private final String uuidColumn;
     private final String nameColumn;
     private final String filter;
+    private final List<Object> filterParams;
     private final boolean descending;
     private final int size;
     private final long refreshSeconds;
@@ -33,6 +34,7 @@ public class Leaderboard {
         this.uuidColumn = builder.uuidColumn;
         this.nameColumn = builder.nameColumn;
         this.filter = builder.filter;
+        this.filterParams = List.copyOf(builder.filterParams);
         this.descending = builder.descending;
         this.size = builder.size;
         this.refreshSeconds = builder.refreshSeconds;
@@ -94,6 +96,7 @@ public class Leaderboard {
     String getUuidColumn() { return uuidColumn; }
     String getNameColumn() { return nameColumn; }
     String getFilter() { return filter; }
+    List<Object> getFilterParams() { return filterParams; }
     boolean isDescending() { return descending; }
     int getSize() { return size; }
     long getRefreshSeconds() { return refreshSeconds; }
@@ -110,6 +113,7 @@ public class Leaderboard {
         private String uuidColumn = "server_uuid";
         private String nameColumn = "player_name";
         private String filter;
+        private final java.util.List<Object> filterParams = new java.util.ArrayList<>();
         private boolean descending = true;
         private int size = 10;
         private long refreshSeconds = 300;
@@ -163,6 +167,27 @@ public class Leaderboard {
          */
         public Builder where(String sql) {
             this.filter = sql;
+            this.filterParams.clear();
+            return this;
+        }
+
+        /**
+         * An extra condition with {@code ?} placeholders, bound to {@code params} in order: a value
+         * that comes from a setting or a player goes there, never into the SQL text.
+         *
+         * <pre>{@code .where("world = ? AND score > ?", worldName, 0)}</pre>
+         *
+         * @param sql    The condition, without the {@code WHERE}.
+         * @param params Its values, one per {@code ?} (no {@code null}).
+         * @return This builder.
+         * @since 2.3.4
+         */
+        public Builder where(String sql, Object... params) {
+            this.filter = sql;
+            this.filterParams.clear();
+            if (params != null) {
+                for (Object param : params) this.filterParams.add(java.util.Objects.requireNonNull(param, "leaderboard filter value"));
+            }
             return this;
         }
 

@@ -149,6 +149,12 @@ public class LeaderboardService {
      *
      * @param board The ranking to refresh.
      */
+    /** The statement with the filter's values bound to its placeholders, in order. */
+    private static PreparedStatement bound(PreparedStatement ps, List<Object> params) throws java.sql.SQLException {
+        for (int i = 0; i < params.size(); i++) ps.setObject(i + 1, params.get(i));
+        return ps;
+    }
+
     public void refresh(Leaderboard board) {
         String columns = board.getUuidColumn() + ", " + board.getValueColumn()
                 + (board.getNameColumn() != null ? ", " + board.getNameColumn() : "");
@@ -160,7 +166,7 @@ public class LeaderboardService {
 
         List<Leaderboard.Entry> entries = new ArrayList<>();
         try (Connection conn = main.getDataSource().getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql);
+             PreparedStatement ps = bound(conn.prepareStatement(sql), board.getFilterParams());
              ResultSet rs = ps.executeQuery()) {
             int rank = 0;
             while (rs.next()) {

@@ -201,9 +201,71 @@ public class QueryBuilder {
     }
 
     /**
+     * Adds conditions in parentheses, joined to the others like one clause (with AND, or with OR
+     * after {@link #or()}). Clauses are otherwise written one after the other, and SQL reads AND
+     * before OR: {@code where(a).or().where(b).where(c)} means {@code a OR (b AND c)}. A group says
+     * which is meant:
+     *
+     * <pre>{@code query.where("server", s).whereGroup(g -> g.where("a", 1).or().where("b", 2))
+     *     ->  WHERE server = ? AND (a = ? OR b = ?)}</pre>
+     *
+     * @param group Fills the group: {@code where}, {@code whereIn} and {@code or} as on this builder.
+     * @return This builder.
+     * @since 2.3.4
+     */
+    public QueryBuilder whereGroup(java.util.function.Consumer<WhereGroup> group) {
+        WhereGroup inner = new WhereGroup();
+        group.accept(inner);
+        if (!inner.clauses.isEmpty()) whereClauses.add(new WhereClause(null, "GROUP", List.copyOf(inner.clauses), nextIsOr));
+        nextIsOr = false;
+        return this;
+    }
+
+    /** The conditions of a {@link #whereGroup} group. */
+    public static final class WhereGroup {
+        private final List<WhereClause> clauses = new ArrayList<>();
+        private boolean nextIsOr;
+
+        private WhereGroup() {}
+
+        /** {@code column = value}. */
+        public WhereGroup where(String column, Object value) {
+            validateQualified(column);
+            clauses.add(new WhereClause(column, "=", value, nextIsOr));
+            nextIsOr = false;
+            return this;
+        }
+
+        /** {@code column <operator> value}. */
+        public WhereGroup where(String column, String operator, Object value) {
+            validateQualified(column);
+            validateOperator(operator);
+            clauses.add(new WhereClause(column, operator, value, nextIsOr));
+            nextIsOr = false;
+            return this;
+        }
+
+        /** {@code column IN (...)}; an empty collection matches nothing. */
+        public WhereGroup whereIn(String column, java.util.Collection<?> values) {
+            validateQualified(column);
+            clauses.add(new WhereClause(column, "IN", new ArrayList<>(values), nextIsOr));
+            nextIsOr = false;
+            return this;
+        }
+
+        /** Joins the next condition with OR instead of AND. */
+        public WhereGroup or() {
+            nextIsOr = true;
+            return this;
+        }
+    }
+
+    /**
      * Joins the <em>next</em> {@code where} clause with OR instead of AND.
      *
      * <pre>{@code query.where("a", 1).or().where("b", 2)  ->  WHERE a = ? OR b = ?}</pre>
+     *
+     * <p>Clauses are not put in parentheses: AND binds before OR. Use {@link #whereGroup} to group.</p>
      *
      * @return This builder.
      */
@@ -516,7 +578,7 @@ public class QueryBuilder {
 
     // -- SQL building --
 
-    private SqlAndParams buildSql() {
+    SqlAndParams buildSql() {
         if (queryType == null) {
             throw new IllegalStateException("Query type not set. Call select(), insert(), update(), or delete().");
         }
@@ -591,9 +653,21 @@ public class QueryBuilder {
     private void appendWhere(StringBuilder sb, List<Object> params) {
         if (whereClauses.isEmpty()) return;
         sb.append(" WHERE ");
-        for (int i = 0; i < whereClauses.size(); i++) {
-            WhereClause w = whereClauses.get(i);
+        appendClauses(sb, params, whereClauses);
+    }
+
+    private static void appendClauses(StringBuilder sb, List<Object> params, List<WhereClause> clauses) {
+        for (int i = 0; i < clauses.size(); i++) {
+            WhereClause w = clauses.get(i);
             if (i > 0) sb.append(w.or ? " OR " : " AND ");
+            if ("GROUP".equals(w.operator)) {
+                @SuppressWarnings("unchecked")
+                List<WhereClause> inner = (List<WhereClause>) w.value;
+                sb.append("(");
+                appendClauses(sb, params, inner);
+                sb.append(")");
+                continue;
+            }
             if ("IN".equals(w.operator)) {
                 List<?> values = (List<?>) w.value;
                 if (values.isEmpty()) {
@@ -702,5 +776,5 @@ public class QueryBuilder {
     private record SetClause(String column, Object value, boolean relative) {}
     private record WhereClause(String column, String operator, Object value, boolean or) {}
     private record JoinClause(String type, String table, String left, String right) {}
-    private record SqlAndParams(String sql, List<Object> params) {}
+    record SqlAndParams(String sql, List<Object> params) {}
 }
