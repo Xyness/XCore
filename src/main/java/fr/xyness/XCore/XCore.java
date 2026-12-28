@@ -1049,6 +1049,12 @@ public class XCore extends JavaPlugin {
         if (playerDAO != null) {
             playerDAO.writeBuffer().flush();
             playerDAO.writeBuffer().awaitFlushes(10);
+            // A failed write goes back in the buffer: one more try, then say what is left.
+            if (playerDAO.writeBuffer().pendingPlayers() > 0) {
+                playerDAO.writeBuffer().flush();
+                playerDAO.writeBuffer().awaitFlushes(5);
+                playerDAO.writeBuffer().reportUnwritten();
+            }
         }
         if (coinsManager != null) coinsManager.flushAllTransactions();
         // What that last flush wrote is news for the other servers too: its timer is already stopped.

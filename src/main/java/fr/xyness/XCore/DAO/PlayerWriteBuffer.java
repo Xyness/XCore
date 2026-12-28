@@ -60,7 +60,12 @@ public class PlayerWriteBuffer {
     private static final class Pending {
         final Map<String, Object> columns = new LinkedHashMap<>();
         final List<CompletableFuture<Void>> waiting = new ArrayList<>();
+        /** Failed writes of these values so far. */
+        int attempts;
     }
+
+    /** How many times a write that failed is tried again before its values are given up. */
+    static final int MAX_ATTEMPTS = 10;
 
     /**
      * Declares a column that must be written as soon as it is set.
@@ -210,7 +215,7 @@ public class PlayerWriteBuffer {
                         }
                     } catch (SQLException failure) {
                         if (firstFailure == null) firstFailure = failure;
-                        waiting.forEach(future -> future.completeExceptionally(failure));
+                        requeue(entry.getKey(), slot, failure);
                         continue;
                     }
                     waiting.forEach(future -> future.complete(null));
@@ -221,11 +226,8 @@ public class PlayerWriteBuffer {
                 }
             } catch (SQLException e) {
                 main.logger().sendError("[DAO] Failed to write buffered player columns : " + e.getMessage());
-                for (Pending slot : batch.values()) {
-                    synchronized (slot) {
-                        slot.waiting.forEach(future -> future.completeExceptionally(e));
-                    }
-                }
+                // Not lost any more: back in the buffer for the next flush (see requeue).
+                batch.forEach((uuid, slot) -> requeue(uuid, slot, e));
                 return;
             }
             if (!written.isEmpty() && onFlushed != null) onFlushed.accept(written);
@@ -235,6 +237,53 @@ public class PlayerWriteBuffer {
         synchronized (flushChain) {
             lastFlush = lastFlush.handle((done, failed) -> null).thenRunAsync(write, executor);
         }
+    }
+
+    /**
+     * Puts back the values of a write that failed, for the next flush.
+     *
+     * <p>They used to be dropped: the futures failed, most callers ignore them, and a short database
+     * outage lost a second of addon columns and time stamps. A value written again meanwhile is
+     * newer and wins; the waiting futures stay waiting. Past {@value #MAX_ATTEMPTS} failed attempts
+     * the values are given up, the futures fail, and the console lists what was lost.</p>
+     */
+    void requeue(String uuid, Pending failed, Exception cause) {
+        Map<String, Object> columns;
+        List<CompletableFuture<Void>> waiting;
+        int attempts;
+        synchronized (failed) {
+            columns = new LinkedHashMap<>(failed.columns);
+            waiting = new ArrayList<>(failed.waiting);
+            attempts = failed.attempts + 1;
+        }
+        if (attempts >= MAX_ATTEMPTS) {
+            main.logger().sendError("[DAO] Gave up writing " + columns.keySet() + " for " + uuid + " after "
+                    + attempts + " attempts (" + cause.getMessage() + "): values lost " + columns);
+            waiting.forEach(future -> future.completeExceptionally(cause));
+            return;
+        }
+        pending.compute(uuid, (key, current) -> {
+            Pending slot = current == null ? new Pending() : current;
+            synchronized (slot) {
+                columns.forEach(slot.columns::putIfAbsent);
+                slot.waiting.addAll(waiting);
+                slot.attempts = Math.max(slot.attempts, attempts);
+            }
+            return slot;
+        });
+    }
+
+    /**
+     * Says in the console what is still unwritten: at shutdown, after the last flush, when the
+     * database refused it.
+     */
+    public void reportUnwritten() {
+        pending.forEach((uuid, slot) -> {
+            synchronized (slot) {
+                if (slot.columns.isEmpty()) return;
+                main.logger().sendError("[DAO] Not written at shutdown for " + uuid + ": " + slot.columns);
+            }
+        });
     }
 
     /**
