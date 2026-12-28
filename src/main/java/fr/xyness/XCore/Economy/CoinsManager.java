@@ -69,16 +69,6 @@ public class CoinsManager {
     private static final DateTimeFormatter DT_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final java.util.regex.Pattern SAFE_COLUMN = java.util.regex.Pattern.compile("[a-zA-Z0-9_]+");
 
-    /**
-     * Number of stripes guarding balance mutations.
-     *
-     * <p>Every read-modify-write on a balance runs under the stripe of its player UUID, so two
-     * concurrent operations on the same player are serialized instead of racing (one of them
-     * reading a balance the other is about to overwrite — which creates or destroys money). The
-     * database statements are conditional on top of that, which covers the cross-server case the
-     * stripe cannot see.</p>
-     */
-    private static final int LOCK_STRIPES = 64;
 
     /** How long a balance seen here is taken as current: past it, the database is asked again. */
     private static final long FRESH_NANOS = java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
@@ -95,7 +85,18 @@ public class CoinsManager {
     private volatile Map<String, Currency> currencies = new LinkedHashMap<>();
     /** Replaced in one write by {@link #loadExchangeRates()}: other threads read it during a reload. */
     private volatile Map<String, Double> exchangeRates = Map.of();
-    private final Object[] locks = new Object[LOCK_STRIPES];
+    /**
+     * One lock per player, collected once no operation holds it (F8). Every read-modify-write on a
+     * balance runs under it, so two concurrent operations on the same player are serialized
+     * instead of racing; the database statements are conditional on top of that, which covers the
+     * cross-server case the lock cannot see.
+     *
+     * <p>Sixty-four shared stripes made a player wait on whoever else fell in their stripe, for the
+     * database round trips of their operation; now only operations on the same player wait for
+     * each other, which keeps their cache updates in order.</p>
+     */
+    private final com.github.benmanes.caffeine.cache.LoadingCache<UUID, Object> playerLocks =
+            com.github.benmanes.caffeine.cache.Caffeine.newBuilder().weakValues().build(id -> new Object());
 
     /**
      * A balance as this server last saw it: read from the database, or left by an operation made here.
@@ -155,7 +156,6 @@ public class CoinsManager {
 
     public CoinsManager(XCore plugin) {
         this.plugin = plugin;
-        for (int i = 0; i < LOCK_STRIPES; i++) locks[i] = new Object();
         // Cross-server suffix
         boolean perServer = plugin.getConfig().getBoolean("economy.per-server-balances", false);
         String serverName = plugin.getServerName();
@@ -1091,9 +1091,9 @@ public class CoinsManager {
                 });
     }
 
-    /** The stripe guarding every balance mutation for this player. */
+    /** The lock guarding every balance mutation for this player. */
     private Object lockFor(UUID playerId) {
-        return locks[Math.floorMod(playerId.hashCode(), LOCK_STRIPES)];
+        return playerLocks.get(playerId);
     }
 
     /** A balance put back to precision: what it now stands at, and what the cap trimmed off it. */
@@ -1461,12 +1461,10 @@ public class CoinsManager {
         }
 
         return CompletableFuture.supplyAsync(() -> {
-            // Both stripes, always in the same order, so two opposite transfers cannot deadlock.
-            Object first = lockFor(from);
-            Object second = lockFor(to);
-            if (System.identityHashCode(first) > System.identityHashCode(second)) {
-                Object swap = first; first = second; second = swap;
-            }
+            // Both players' locks, always in UUID order, so two opposite transfers cannot deadlock.
+            boolean fromFirst = from.compareTo(to) <= 0;
+            Object first = lockFor(fromFirst ? from : to);
+            Object second = lockFor(fromFirst ? to : from);
             synchronized (first) {
                 synchronized (second) {
                     return transferNow(from, payerCurrency, fromColumn, taken, to, payeeCurrency, toColumn, given);
