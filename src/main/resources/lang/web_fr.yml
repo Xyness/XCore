@@ -298,3 +298,4 @@ grid-pick-hint: "{action} {target} : cliquez sur la case de destination. Échap 
 grid-pick-here: "{action} vers la ligne {row}, colonne {column}"
 grid-reserved: "Case réservée"
 page-number: "page {page}"
+session-check-failed: "Le serveur n'a pas pu vérifier votre session. Votre jeton est gardé : reconnectez-vous dans un instant."

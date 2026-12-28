@@ -122,7 +122,7 @@ async function render() {
   firstRender = false;
 }
 
-function showLogin(message) {
+function showLogin(message, { keep = false } = {}) {
   if (shell) {
     shell.destroy();
     shell = null;
@@ -135,7 +135,7 @@ function showLogin(message) {
   forgetModules();
   setAccess(null);
   document.title = t("xcore-dashboard");
-  renderLogin(app, { message, onSuccess: startDashboard });
+  renderLogin(app, { message, keep, onSuccess: startDashboard });
 }
 
 // ---------------------------------------------------------------------------
@@ -242,9 +242,16 @@ async function boot() {
   try {
     me = await get("/api/auth");
   } catch (error) {
-    // Unreachable is not the same as refused: keep the token for the next try.
-    if (error instanceof ApiError && error.status !== 0) token.clear();
-    showLogin(t(error instanceof ApiError && error.status === 0 ? "invalid-token-or-server-unreachable" : "session-expired"));
+    // Only a 401 says the session is gone. Unreachable, a 429 (several tabs open on the overview
+    // share one budget) or a server error say nothing about it: the token is kept, the login
+    // screen holds it, and connecting again retries with it.
+    const status = error instanceof ApiError ? error.status : 0;
+    if (status === 401) {
+      token.clear();
+      showLogin(t("session-expired"));
+    } else {
+      showLogin(t(status === 0 ? "invalid-token-or-server-unreachable" : "session-check-failed"), { keep: true });
+    }
     return;
   }
   startDashboard(me);

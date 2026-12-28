@@ -18,7 +18,7 @@ function hint() {
   return h("p", { class: "login-hint" }, text.slice(0, at), h("code", { text: command }), text.slice(at + command.length));
 }
 
-export function renderLogin(root, { message = "", onSuccess }) {
+export function renderLogin(root, { message = "", keep = false, onSuccess }) {
   const error = h("p", { class: "form-error", role: "alert", hidden: true });
   const input = h("input", {
     class: "input",
@@ -66,7 +66,8 @@ export function renderLogin(root, { message = "", onSuccess }) {
       cleanup();
       onSuccess(me);
     } catch (failure) {
-      token.clear();
+      // A token the server refused is dropped; one it could not check (busy, unreachable) is kept.
+      if (!(failure instanceof ApiError) || failure.status === 401) token.clear();
       submit.disabled = false;
       swap(submit, h("span", { text: t("connect") }), icon("arrow-right"));
       showError(
@@ -101,6 +102,9 @@ export function renderLogin(root, { message = "", onSuccess }) {
   const lenses = [attachLens(card), ...[...root.querySelectorAll(".login-corner .glass")].map((node) => attachLens(node))];
   const cleanup = () => lenses.forEach((undo) => undo());
 
+  // The session could not be checked, not refused: its token waits in the field, so connecting
+  // again is one click.
+  if (keep) input.value = token.get();
   if (message) showError(message);
   input.focus();
 }
