@@ -441,6 +441,12 @@ public class WebPanel {
             trust = MAX_SESSION_HOURS;
         }
         offlineTrustMillis = trust <= 0 ? ONLINE_ONLY_MILLIS : Math.max(ONLINE_ONLY_MILLIS, (long) (trust * 3_600_000L));
+
+        java.util.Set<String> proxies = new java.util.HashSet<>();
+        for (String proxy : main.getConfig().getStringList("web-dashboard.trusted-proxies")) {
+            if (proxy != null && !proxy.isBlank()) proxies.add(proxy.trim());
+        }
+        trustedProxies = java.util.Set.copyOf(proxies);
     }
 
     /** @return How long a link from {@code /xcore dashboard} lasts, in hours, as it is applied. */
@@ -2468,10 +2474,18 @@ public class WebPanel {
      * @return The image, or {@code null} when it is not there yet, there is none, or the queue is full.
      */
     private byte[] awaitAsset(String key, java.util.function.Supplier<byte[]> fetch) {
+        return awaitAsset(key, ASSET_WAIT_MS, fetch);
+    }
+
+    /** How long a request for Minecraft's names waits for the mirror before answering 503. */
+    private static final long MCLANG_WAIT_MS = 3000;
+
+    /** {@link #awaitAsset(String, java.util.function.Supplier)} with its own wait, in ms. */
+    private byte[] awaitAsset(String key, long waitMs, java.util.function.Supplier<byte[]> fetch) {
         java.util.concurrent.CompletableFuture<byte[]> pending = startAsset(key, fetch);
         if (pending == null) return null;
         try {
-            return pending.get(ASSET_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+            return pending.get(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS);
         } catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException e) {
             return null;
         } catch (InterruptedException e) {
@@ -2801,6 +2815,9 @@ public class WebPanel {
         if (handlePreflight(exchange)) return;
         // It may wait on the mirror for seconds: unlimited, a few calls held every thread of the dashboard.
         if (!rateLimit(exchange)) return;
+        // Read by the dashboard once signed in; without a session it no longer makes the server
+        // fetch anything (F17).
+        if (authenticated(exchange) == null) return;
 
         // The reader's own game language first — the token remembers whose link this is — and the
         // server's configured language only when there is nothing better.
@@ -2811,7 +2828,21 @@ public class WebPanel {
 
         if (locale == null) locale = serverLocale();
         if (!locale.matches("[a-z]{2,3}_[a-z]{2,3}")) locale = "en_us";
-        String json = minecraftLang(locale);
+        String json = minecraftLangCache.get(locale);
+        if (json == null) {
+            // Fetched on the asset threads, one fetch per language however many ask, and waited
+            // for a few seconds at most: a slow mirror no longer holds the dashboard's threads (F17).
+            String wanted = locale;
+            byte[] fetched = awaitAsset("mclang:" + wanted, MCLANG_WAIT_MS,
+                    () -> minecraftLang(wanted).getBytes(StandardCharsets.UTF_8));
+            if (fetched == null) {
+                exchange.getResponseHeaders().set("Cache-Control", "no-store");
+                exchange.getResponseHeaders().set("Retry-After", "5");
+                sendJson(exchange, 503, "{\"error\":\"Minecraft names are being fetched\"}");
+                return;
+            }
+            json = new String(fetched, StandardCharsets.UTF_8);
+        }
 
         exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
         // Short on purpose: this file changes when the server changes Minecraft version and when
@@ -2865,6 +2896,9 @@ public class WebPanel {
     /** The game languages the mirror did not give, until when they are not asked for again. */
     private final java.util.Map<String, Long> minecraftLangMisses = new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** The largest remote text read, in bytes: 8 MiB. */
+    private static final int MAX_REMOTE_TEXT = 8 << 20;
+
     /** Reads a remote text resource, or {@code null} when it cannot be had. */
     private String fetchText(String url) {
         java.net.HttpURLConnection conn = null;
@@ -2875,7 +2909,13 @@ public class WebPanel {
             conn.setRequestProperty("User-Agent", "XCore-Dashboard");
             if (conn.getResponseCode() != 200) return null;
             try (java.io.InputStream in = conn.getInputStream()) {
-                return new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                // A language file is under a megabyte: anything past the cap is not one (F17).
+                byte[] data = in.readNBytes(MAX_REMOTE_TEXT + 1);
+                if (data.length > MAX_REMOTE_TEXT) {
+                    logger.sendDebug("Ignored " + url + ": larger than " + (MAX_REMOTE_TEXT >> 20) + " MiB.");
+                    return null;
+                }
+                return new String(data, java.nio.charset.StandardCharsets.UTF_8);
             }
         } catch (Exception e) {
             logger.sendDebug("Could not fetch " + url + ": " + e.getMessage());
@@ -3667,9 +3707,31 @@ public class WebPanel {
         return clientIp(exchange);
     }
 
-    private static String clientIp(HttpExchange exchange) {
+    /**
+     * The addresses of reverse proxies whose {@code X-Forwarded-For} is believed, from
+     * {@code web-dashboard.trusted-proxies}. Empty by default: the header is ignored, since anyone
+     * can send it.
+     */
+    private volatile java.util.Set<String> trustedProxies = java.util.Set.of();
+
+    /**
+     * The address a request counts against. Behind a trusted proxy, the client the proxy names:
+     * the last address of {@code X-Forwarded-For} that is not a trusted proxy itself. Otherwise
+     * the address the connection comes from.
+     */
+    private String clientIp(HttpExchange exchange) {
         var addr = exchange.getRemoteAddress();
-        return (addr == null || addr.getAddress() == null) ? "unknown" : addr.getAddress().getHostAddress();
+        String remote = (addr == null || addr.getAddress() == null) ? "unknown" : addr.getAddress().getHostAddress();
+        java.util.Set<String> proxies = trustedProxies;
+        if (proxies.isEmpty() || !proxies.contains(remote)) return remote;
+        String forwarded = exchange.getRequestHeaders().getFirst("X-Forwarded-For");
+        if (forwarded == null || forwarded.isBlank()) return remote;
+        String[] hops = forwarded.split(",");
+        for (int i = hops.length - 1; i >= 0; i--) {
+            String hop = hops[i].trim();
+            if (!hop.isEmpty() && !proxies.contains(hop)) return hop;
+        }
+        return remote;
     }
 
     /**

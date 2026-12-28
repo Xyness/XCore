@@ -219,12 +219,17 @@ async function startDashboard(me, fromLogin = false) {
 
   // Minecraft's own item names, half a megabyte the panel fetches from an asset mirror: they land
   // after the first page, and the item names already drawn are swapped in place.
-  get("/api/mclang")
-    .then((names) => {
-      setMinecraft(names);
-      refreshItemNames();
-    })
-    .catch(() => {});
+  // A 503 means the server is still fetching them: asked again a few times, five seconds apart.
+  const minecraftNames = (tries) =>
+    get("/api/mclang")
+      .then((names) => {
+        setMinecraft(names);
+        refreshItemNames();
+      })
+      .catch((error) => {
+        if (error instanceof ApiError && error.status === 503 && tries > 0 && shell) setTimeout(() => minecraftNames(tries - 1), 5000);
+      });
+  minecraftNames(6);
 }
 
 async function boot() {

@@ -299,12 +299,17 @@ async function start() {
   }
   access.setAccess(await get("/api/auth"));
   await modules.loadModules();
-  get("/api/mclang")
-    .then(async (names) => {
-      i18n.setMinecraft(names);
-      (await import("./ui/table.js")).refreshItemNames();
-    })
-    .catch(() => {});
+  // A 503 means the server is still fetching them: asked again a few times.
+  const minecraftNames = (tries) =>
+    get("/api/mclang")
+      .then(async (names) => {
+        i18n.setMinecraft(names);
+        (await import("./ui/table.js")).refreshItemNames();
+      })
+      .catch((error) => {
+        if (error && error.status === 503 && tries > 0) setTimeout(() => minecraftNames(tries - 1), 5000);
+      });
+  minecraftNames(6);
 
   const where = ((await window.prism.call("xcore", { method: "GET", path: "/xcore/page" })) || {}).data || {};
   pageIds = where.ids || {};

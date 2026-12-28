@@ -374,6 +374,7 @@ web-dashboard:
   offline-trust-hours: 2   # how long a session lasts while its owner is not on this server, 0 = only while they are
   metrics-public: false    # true = /api/metrics answers without a session
   cors-origin: ""          # other sites allowed to call the API: none, "*", one origin, or several separated by commas
+  trusted-proxies: []      # proxy addresses whose X-Forwarded-For is believed for the request limits
   public-url: ""           # when a proxy or a domain sits in front
 
 # Answer /plugins with Paper's own list plus a section for the addons in plugins/XCore/addons/,

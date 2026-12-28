@@ -152,6 +152,11 @@ web-dashboard:
   # when it is on the list (exact match: scheme, host and port, no trailing slash), and no CORS
   # header at all otherwise, so the browser keeps the answer from any other site.
   cors-origin: ""
+  # Reverse proxies (nginx, Caddy...) in front of the dashboard, by address, e.g. ["127.0.0.1"].
+  # Their X-Forwarded-For header then says who each reader is, so the request limits count each
+  # reader on their own instead of everyone under the proxy's address. Empty = the header is
+  # ignored (anyone could send it).
+  trusted-proxies: []
   # Address /xcore dashboard links to. Leave empty to build it from the server address and the
   # port above; set it when a reverse proxy or a domain sits in front (e.g. https://panel.example.com)
   public-url: ""
