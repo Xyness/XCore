@@ -102,7 +102,10 @@ public class XCoreApiService implements XCoreApi {
 		});
 
 		// Persist to DB, rollback cache on failure
+		java.util.Map<String, Object> before = new java.util.HashMap<>();
+		before.put(column, oldValue);
 		return main.playerDAO().updateColumnAsync(playerId.toString(), column, value)
+			.thenRun(() -> dataOpt.ifPresent(data -> fireUpdate(data, before)))
 			.exceptionally(ex -> {
 				main.logger().sendWarning("DB update failed for " + column + ", rolling back cache : " + ex.getMessage());
 				dataOpt.ifPresent(data -> {
@@ -128,6 +131,7 @@ public class XCoreApiService implements XCoreApi {
 		});
 
 		return main.playerDAO().updateColumnsAsync(playerId.toString(), values)
+			.thenRun(() -> dataOpt.ifPresent(data -> fireUpdate(data, previous)))
 			.exceptionally(ex -> {
 				main.logger().sendWarning("DB update failed for " + values.keySet() + ", rolling back cache : " + ex.getMessage());
 				dataOpt.ifPresent(data -> {
@@ -136,6 +140,41 @@ public class XCoreApiService implements XCoreApi {
 				});
 				throw ex instanceof RuntimeException re ? re : new RuntimeException(ex);
 			});
+	}
+
+	/**
+	 * Fires {@link fr.xyness.XCore.Events.PlayerDataUpdateEvent} once a write reached the database,
+	 * when anybody listens. It was declared and documented but never fired. Asynchronous, as the
+	 * event says: sent from the pool when this runs on a server thread.
+	 *
+	 * @param data   The cached row, already holding the new values.
+	 * @param before The columns written, with the values they had before.
+	 */
+	private void fireUpdate(PlayerData data, Map<String, Object> before) {
+		try {
+			fireUpdateNow(data, before);
+		} catch (RuntimeException error) {
+			// A notice must never turn a write that went through into a failure (and a rollback).
+			main.logger().sendWarning("Could not fire PlayerDataUpdateEvent: " + error.getMessage());
+		}
+	}
+
+	private void fireUpdateNow(PlayerData data, Map<String, Object> before) {
+		if (fr.xyness.XCore.Events.PlayerDataUpdateEvent.getHandlerList().getRegisteredListeners().length == 0) return;
+		PlayerData newData = new PlayerData(data.getUuid(), data.getName(), data.getTexture(), data.getMojangUUID());
+		newData.setData(data.getData());
+		PlayerData oldData = new PlayerData(data.getUuid(), data.getName(), data.getTexture(), data.getMojangUUID());
+		Map<String, Object> old = new java.util.HashMap<>(data.getData());
+		before.forEach((key, value) -> { if (value == null) old.remove(key); else old.put(key, value); });
+		oldData.setData(old);
+		Runnable fire = () -> {
+			try {
+				org.bukkit.Bukkit.getPluginManager().callEvent(new fr.xyness.XCore.Events.PlayerDataUpdateEvent(oldData, newData));
+			} catch (Throwable error) {
+				main.logger().sendWarning("A PlayerDataUpdateEvent listener failed: " + error.getMessage());
+			}
+		};
+		if (org.bukkit.Bukkit.isPrimaryThread()) main.getExecutor().execute(fire); else fire.run();
 	}
 
 	@Override

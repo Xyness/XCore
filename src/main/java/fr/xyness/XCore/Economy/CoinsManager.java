@@ -455,7 +455,7 @@ public class CoinsManager {
                 logger().sendError("Bulk balance operation failed: " + e.getMessage());
                 return empty;
             }
-            results.forEach((id, value) -> refreshCachedBalance(id, currencyId, value));
+            results.forEach((id, value) -> { refreshCachedBalance(id, currencyId, value); changed(id, currencyId, value); });
             surpluses.forEach((id, surplus) -> offerSurplus(id, currencyId, surplus));
             return results;
         }, plugin.getDbExecutor());
@@ -562,7 +562,7 @@ public class CoinsManager {
                 logger().sendError("Interest payment failed: " + e.getMessage());
                 return credits;
             }
-            credits.forEach((id, credit) -> refreshCachedBalance(id, currencyId, credit.balance()));
+            credits.forEach((id, credit) -> { refreshCachedBalance(id, currencyId, credit.balance()); changed(id, currencyId, credit.balance()); });
             surpluses.forEach((id, surplus) -> offerSurplus(id, currencyId, surplus));
             return credits;
         }, plugin.getDbExecutor());
@@ -918,6 +918,22 @@ public class CoinsManager {
     }
 
     /**
+     * Announces a balance just changed in the database ({@link BalanceChangedEvent}), when anybody
+     * listens. Asynchronous: sent from the pool when called on a server thread.
+     */
+    private void changed(UUID playerId, String currencyId, double value) {
+        if (BalanceChangedEvent.getHandlerList().getRegisteredListeners().length == 0) return;
+        Runnable fire = () -> {
+            try {
+                Bukkit.getPluginManager().callEvent(new BalanceChangedEvent(playerId, currencyId, value));
+            } catch (Throwable error) {
+                logger().sendWarning("A BalanceChangedEvent listener failed: " + error.getMessage());
+            }
+        };
+        if (onTickThread()) plugin.getExecutor().execute(fire); else fire.run();
+    }
+
+    /**
      * Pushes an authoritative balance back into every cache layer that already knows the player.
      */
     private void refreshCachedBalance(UUID playerId, String currencyId, double value) {
@@ -1059,6 +1075,7 @@ public class CoinsManager {
         return api().updatePlayerDataAsync(playerId, col(currencyId), rounded)
                 .thenRun(() -> {
                     rememberBalance(playerId, currencyId, rounded);
+                    changed(playerId, currencyId, rounded);
                     plugin.invalidateElsewhere(playerId);
                 });
     }
@@ -1208,6 +1225,7 @@ public class CoinsManager {
                 }
 
                 refreshCachedBalance(playerId, currencyId, normalised);
+                changed(playerId, currencyId, normalised);
 
                 // The surplus is offered to whoever registered to catch it (XTools' bank) before
                 // being trimmed. Never at the cost of the payment itself.
@@ -1304,6 +1322,7 @@ public class CoinsManager {
                 return api().updatePlayerDataAsync(playerId, col(currencyId), rounded)
                     .thenApply(v -> {
                         rememberBalance(playerId, currencyId, rounded);
+                        changed(playerId, currencyId, rounded);
                         return wasCapped;
                     });
             });
@@ -1452,7 +1471,9 @@ public class CoinsManager {
             return TransferResult.FAILED;
         }
         refreshCachedBalance(from, payerCurrency.getId(), payer.balance());
+        changed(from, payerCurrency.getId(), payer.balance());
         refreshCachedBalance(to, payeeCurrency.getId(), payee.balance());
+        if (!from.equals(to) || payee != payer) changed(to, payeeCurrency.getId(), payee.balance());
         if (payee.surplus() > 0) offerSurplus(to, payeeCurrency.getId(), payee.surplus());
         return TransferResult.DONE;
     }
@@ -1490,7 +1511,10 @@ public class CoinsManager {
                              + column + " > 0 AND " + column + " < ?")) {
                     ps.setString(1, playerId.toString());
                     ps.setDouble(2, amount);
-                    if (ps.executeUpdate() > 0) refreshCachedBalance(playerId, currencyId, 0);
+                    if (ps.executeUpdate() > 0) {
+                        refreshCachedBalance(playerId, currencyId, 0);
+                        changed(playerId, currencyId, 0);
+                    }
                 } catch (SQLException e) {
                     logger().sendError("Balance update failed for " + playerId + ": " + e.getMessage());
                 }
