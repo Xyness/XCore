@@ -100,11 +100,13 @@ cache:
 web-dashboard:
   enabled: true
   port: 8085
-  # Network address the dashboard listens on. "0.0.0.0" = every interface: anyone who can reach
-  # this machine on the port above reaches the dashboard. Behind a reverse proxy (nginx, Caddy...)
-  # on the same machine, set "127.0.0.1": the dashboard is then only reachable through the proxy
-  # and its HTTPS, never directly. Read at startup: restart the server to change it.
-  bind-address: "0.0.0.0"
+  # Network address the dashboard listens on. "127.0.0.1" (the default) = this machine only: reach
+  # it through a reverse proxy (nginx, Caddy...) with HTTPS, an SSH tunnel, or Prism's dashboard.
+  # "0.0.0.0" = every interface: anyone who can reach this machine on the port above reaches the
+  # dashboard, and the dashboard speaks plain HTTP, so login links and tokens travel unencrypted.
+  # The console warns at every start when it listens on every interface without an https://
+  # public-url. Read at startup: restart the server to change it.
+  bind-address: "127.0.0.1"
   # On a Prism server (prism.celestis.dev), every plugin with dashboard pages also gets an entry in
   # Prism's own dashboard, with the same pages: one dashboard for everything. Those pages reach this
   # one from the same machine, so keep it enabled; "127.0.0.1" above is enough for them.

@@ -369,7 +369,7 @@ cache:
 web-dashboard:
   enabled: true
   port: 8085
-  bind-address: "0.0.0.0"  # "127.0.0.1" behind a reverse proxy on the same machine
+  bind-address: "127.0.0.1"  # this machine only; "0.0.0.0" = every interface, plain HTTP
   session-ttl-hours: 24    # how long a link stays valid, 168 (a week) at most
   offline-trust-hours: 2   # how long a session lasts while its owner is not on this server, 0 = only while they are
   metrics-public: true

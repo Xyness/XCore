@@ -679,12 +679,23 @@ public class XCore extends JavaPlugin {
             // asked and revocable. A key sitting in a config file cannot be either.
             webPanel = new WebPanel(this, getDataFolder(), webPort, metricsPublic,
                 config.getString("web-dashboard.cors-origin", "*"),
-                config.getString("web-dashboard.bind-address", "0.0.0.0"));
+                config.getString("web-dashboard.bind-address", "127.0.0.1"));
             try {
                 webPanel.start();
             } catch (Exception e) {
                 logger.sendError("Failed to start web dashboard: " + e.getMessage());
                 webPanel = null;
+            }
+            // Configs written by 2.3.3 and older shipped bind-address "0.0.0.0". They are left as they
+            // are (an admin may rely on it), but a dashboard reachable from anywhere over plain
+            // HTTP sends login tokens in clear text, so say it at every start.
+            if (webPanel != null
+                    && fr.xyness.XCore.Web.WebPanel.listensEverywhere(config.getString("web-dashboard.bind-address", "127.0.0.1"))
+                    && !config.getString("web-dashboard.public-url", "").trim().toLowerCase(java.util.Locale.ROOT).startsWith("https://")) {
+                logger.sendWarning("The web dashboard listens on every network interface over plain HTTP:"
+                        + " login links and tokens travel unencrypted. Put it behind an HTTPS reverse proxy"
+                        + " (then set web-dashboard.public-url to its https:// address) and set"
+                        + " web-dashboard.bind-address to \"127.0.0.1\" in plugins/XCore/config.yml.");
             }
             // On Prism, the plugins' pages also go in Prism's own dashboard (2.2)
             if (webPanel != null && config.getBoolean("web-dashboard.in-prism-dashboard", true) && onPrism()) {
