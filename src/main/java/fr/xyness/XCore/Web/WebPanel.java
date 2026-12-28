@@ -3880,8 +3880,9 @@ public class WebPanel {
 
         if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
             ConfigSecrets.Masked masked;
+            String disk = Files.readString(file.toPath(), StandardCharsets.UTF_8);
             try {
-                masked = ConfigSecrets.mask(Files.readString(file.toPath(), StandardCharsets.UTF_8));
+                masked = ConfigSecrets.mask(disk);
             } catch (ConfigSecrets.Unsafe e) {
                 // Better no editor than one that shows a password.
                 logger.sendWarning("The configuration editor did not show " + addonName + "'s config.yml: " + e.getMessage() + ".");
@@ -3891,6 +3892,9 @@ public class WebPanel {
             JsonObject result = new JsonObject();
             result.addProperty("yaml", masked.yaml());
             result.addProperty("hidden", masked.hidden());
+            // What the file was when read: a save sends it back, and is refused if the file has
+            // changed on disk since (edited by hand, by another reader, or by the plugin itself).
+            result.addProperty("version", hash(disk));
             sendJson(exchange, 200, result.toString());
             return;
         }
@@ -3900,22 +3904,36 @@ public class WebPanel {
             return;
         }
 
+        // Bounded: a configuration is a few kilobytes, and an unbounded read let one request fill
+        // the memory (F22).
+        JsonObject body = readJsonBody(exchange, MAX_CONFIG_BODY);
+        if (body == null) return;
         String yaml;
-        try (InputStreamReader reader = new InputStreamReader(exchange.getRequestBody(), StandardCharsets.UTF_8)) {
-            JsonObject body = JsonParser.parseReader(reader).getAsJsonObject();
+        try {
             yaml = body.has("yaml") && !body.get("yaml").isJsonNull() ? body.get("yaml").getAsString() : null;
-        } catch (Exception e) {
-            sendJson(exchange, 400, "{\"error\":\"Invalid JSON body\"}");
-            return;
+        } catch (RuntimeException e) {
+            yaml = null;
         }
         if (yaml == null) {
             sendJson(exchange, 400, "{\"error\":\"Missing required field: yaml\"}");
             return;
         }
 
+        String current = Files.readString(file.toPath(), StandardCharsets.UTF_8);
+        // Saved over what was read, or not at all (M20). A client that sends no version (one written
+        // before this check) is let through as before.
+        String version = body.has("version") && body.get("version").isJsonPrimitive() ? body.get("version").getAsString() : null;
+        if (version != null && !version.equals(hash(current))) {
+            JsonObject conflict = new JsonObject();
+            conflict.addProperty("error", "config.yml of " + addonName + " changed on disk since it was opened");
+            conflict.addProperty("conflict", true);
+            sendJson(exchange, 409, conflict.toString());
+            return;
+        }
+
         // The secrets went out as placeholders: those left as they were keep what is stored.
         try {
-            yaml = ConfigSecrets.restore(yaml, Files.readString(file.toPath(), StandardCharsets.UTF_8));
+            yaml = ConfigSecrets.restore(yaml, current);
         } catch (ConfigSecrets.Refused e) {
             JsonObject error = new JsonObject();
             error.addProperty("error", e.getMessage());
@@ -3960,8 +3978,12 @@ public class WebPanel {
 
         JsonObject result = new JsonObject();
         result.addProperty("success", true);
+        result.addProperty("version", hash(yaml));
         sendJson(exchange, 200, result.toString());
     }
+
+    /** The largest configuration the editor accepts, in bytes: 2 MiB. */
+    private static final int MAX_CONFIG_BODY = 2 << 20;
 
     /**
      * Guesses the MIME content type based on the file extension.

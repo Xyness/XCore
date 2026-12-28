@@ -99,6 +99,8 @@ export function configEditor(name, readOnly = null) {
   const locked = Boolean(readOnly);
   let saved = "";
   let errorLine = 0;
+  // What the file was when read, sent back with a save (M20).
+  let version;
 
   const input = h("textarea", {
     class: "code-input",
@@ -254,13 +256,31 @@ export function configEditor(name, readOnly = null) {
     status.textContent = t("saving");
     const text = input.value;
     try {
-      await post(base, { yaml: text });
+      const answer = await post(base, { yaml: text, version });
       saved = text;
+      if (answer && typeof answer.version === "string") version = answer.version;
       status.textContent = "";
       markError(0);
       toast(t("config-saved-and-reloaded", { addon: name }), "success");
+      // The plugin reloads and may add keys to its file: read it again once that is done, unless
+      // the reader has started typing.
+      setTimeout(() => {
+        if (!dirty() && input.isConnected) load();
+      }, 2500);
     } catch (error) {
       const body = error && error.body;
+      if (error && error.status === 409 && body && body.conflict) {
+        // Changed on disk since it was opened: nothing was written. The text typed stays here.
+        status.setAttribute("data-error", "");
+        swap(
+          status,
+          icon("circle-alert"),
+          h("span", { text: t("config-changed-on-disk") }),
+          h("button", { class: "btn btn-xs btn-quiet", type: "button", onclick: () => revert.click() }, t("revert-reload-from-disk"))
+        );
+        toast(t("save-failed-see-message-below-the-editor"), "error");
+        return;
+      }
       // A placeholder left where no stored value can be kept: the panel names the key and the line.
       const refused = body && typeof body.hiddenKey === "string" && Number.isInteger(body.line);
       const message = refused ? t("config-hidden-refused", { key: body.hiddenKey, line: body.line }) : error.message || t("save-failed");
@@ -297,6 +317,7 @@ export function configEditor(name, readOnly = null) {
     try {
       const data = await get(base);
       saved = (data && typeof data.yaml === "string" ? data.yaml : "");
+      version = data && typeof data.version === "string" ? data.version : undefined;
       hidden.hidden = !(data && Number(data.hidden) > 0);
       input.value = saved;
       status.removeAttribute("data-error");
