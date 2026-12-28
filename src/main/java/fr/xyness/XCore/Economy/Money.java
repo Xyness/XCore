@@ -326,6 +326,68 @@ public final class Money {
         return onServerThread(() -> Foreign.deposit(economy, player, exact));
     }
 
+    /**
+     * {@link #withdraw(UUID, String, double)}, with three answers instead of two.
+     *
+     * <p>{@code false} from {@code withdraw} covers both "nothing was taken" and "the database or the
+     * other plugin's economy failed mid-way, and the money may be gone". Code that undoes or gives
+     * something back on failure needs to tell them apart.</p>
+     *
+     * @return A future completing with {@link MoneyResult#SUCCESS} only when the full amount was
+     *         withdrawn; {@link MoneyResult#FAILED} when nothing was; {@link MoneyResult#UNKNOWN}
+     *         when nobody can say.
+     */
+    public CompletableFuture<MoneyResult> withdrawResult(UUID player, String currencyId, double amount) {
+        if (!Double.isFinite(amount)) return CompletableFuture.completedFuture(MoneyResult.FAILED);
+        if (amount <= 0) return CompletableFuture.completedFuture(MoneyResult.SUCCESS);
+        double exact = ceil(currencyId, amount);
+        if (!Double.isFinite(exact)) return CompletableFuture.completedFuture(MoneyResult.FAILED);
+        Currency currency = coreCurrency(currencyId);
+        if (currency != null) return core.getCoinsManager().withdrawResult(player, currency.getId(), exact);
+        Object economy = foreign(currencyId);
+        if (economy == null) return CompletableFuture.completedFuture(MoneyResult.FAILED);
+        return onServerThreadResult(() -> Foreign.withdraw(economy, player, exact));
+    }
+
+    /**
+     * {@link #deposit(UUID, String, double)}, with three answers instead of two.
+     *
+     * @return A future completing with {@link MoneyResult#SUCCESS} when the deposit went through;
+     *         {@link MoneyResult#FAILED} when nothing was credited; {@link MoneyResult#UNKNOWN}
+     *         when nobody can say.
+     */
+    public CompletableFuture<MoneyResult> depositResult(UUID player, String currencyId, double amount) {
+        if (!Double.isFinite(amount)) return CompletableFuture.completedFuture(MoneyResult.FAILED);
+        if (amount <= 0) return CompletableFuture.completedFuture(MoneyResult.SUCCESS);
+        double exact = floor(currencyId, amount);
+        if (!Double.isFinite(exact)) return CompletableFuture.completedFuture(MoneyResult.FAILED);
+        if (exact <= 0) return CompletableFuture.completedFuture(MoneyResult.SUCCESS);
+        Currency currency = coreCurrency(currencyId);
+        if (currency != null) return core.getCoinsManager().depositResult(player, currency.getId(), exact);
+        Object economy = foreign(currencyId);
+        if (economy == null) return CompletableFuture.completedFuture(MoneyResult.FAILED);
+        return onServerThreadResult(() -> Foreign.deposit(economy, player, exact));
+    }
+
+    /**
+     * {@link #onServerThread}, where a call that throws is {@link MoneyResult#UNKNOWN}: the other
+     * plugin's economy may have moved the money before it failed. A call never made (server
+     * stopping, task dropped) is {@link MoneyResult#FAILED}.
+     */
+    private CompletableFuture<MoneyResult> onServerThreadResult(java.util.function.BooleanSupplier call) {
+        java.util.concurrent.atomic.AtomicBoolean threw = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.function.BooleanSupplier watched = () -> {
+            try {
+                return call.getAsBoolean();
+            } catch (Throwable t) {
+                threw.set(true);
+                throw t;
+            }
+        };
+        return onServerThread(watched).thenApply(ok -> ok ? MoneyResult.SUCCESS
+                : threw.get() ? MoneyResult.UNKNOWN : MoneyResult.FAILED);
+    }
+
     /** How long a call to another plugin's economy may wait for the server thread before it is given up. */
     private static final long FOREIGN_WAIT_SECONDS = 15;
 

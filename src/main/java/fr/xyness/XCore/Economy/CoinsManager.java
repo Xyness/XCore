@@ -1152,18 +1152,35 @@ public class CoinsManager {
      *         refused (insufficient funds) or could not be applied.
      */
     private CompletableFuture<Double> applyDelta(UUID playerId, String currencyId, double delta, boolean requireFunds) {
+        return applyDeltaDetailed(playerId, currencyId, delta, requireFunds).thenApply(Applied::balance);
+    }
+
+    /**
+     * What a balance operation came to.
+     *
+     * @param balance The new balance, {@code null} when the operation was not applied.
+     * @param unknown {@code true} when it may have been applied all the same: the database failed
+     *                while the statement was on its way, and nobody can say whether it committed.
+     */
+    record Applied(Double balance, boolean unknown) {
+        static final Applied REFUSED = new Applied(null, false);
+    }
+
+    /** {@link #applyDelta}, telling a refusal from an outcome nobody knows. */
+    CompletableFuture<Applied> applyDeltaDetailed(UUID playerId, String currencyId, double delta, boolean requireFunds) {
         Currency currency = currencies.get(currencyId);
-        if (currency == null) return CompletableFuture.completedFuture(null);
+        if (currency == null) return CompletableFuture.completedFuture(Applied.REFUSED);
         String column = col(currencyId);
         if (!SAFE_COLUMN.matcher(column).matches()) {
             logger().sendError("Refusing balance operation: unsafe column name '" + column + "'.");
-            return CompletableFuture.completedFuture(null);
+            return CompletableFuture.completedFuture(Applied.REFUSED);
         }
 
         return CompletableFuture.supplyAsync(() -> {
             synchronized (lockFor(playerId)) {
                 double normalised;
                 double surplus = 0;
+                boolean sent = false;
 
                 // One connection for the whole operation. Nesting a second borrow inside the first
                 // would deadlock the SQLite pool, which only holds two.
@@ -1184,6 +1201,7 @@ public class CoinsManager {
                             ps.setDouble(1, delta);
                             ps.setString(2, playerId.toString());
                         }
+                        sent = true;
                         rows = ps.executeUpdate();
                     }
                     if (rows == 0) {
@@ -1199,7 +1217,7 @@ public class CoinsManager {
                                 // The refusal stands either way; the next read puts the copies right.
                             }
                         }
-                        return null;
+                        return Applied.REFUSED;
                     }
 
                     double applied;
@@ -1207,7 +1225,7 @@ public class CoinsManager {
                             "SELECT " + guarded + " FROM players WHERE server_uuid = ?")) {
                         ps.setString(1, playerId.toString());
                         try (ResultSet rs = ps.executeQuery()) {
-                            if (!rs.next()) return null;
+                            if (!rs.next()) return new Applied(null, true);
                             applied = rs.getDouble(1);
                         }
                     }
@@ -1221,7 +1239,7 @@ public class CoinsManager {
                     surplus = settled.surplus();
                 } catch (SQLException e) {
                     logger().sendError("Balance update failed for " + playerId + ": " + e.getMessage());
-                    return null;
+                    return new Applied(null, sent);
                 }
 
                 refreshCachedBalance(playerId, currencyId, normalised);
@@ -1230,7 +1248,7 @@ public class CoinsManager {
                 // The surplus is offered to whoever registered to catch it (XTools' bank) before
                 // being trimmed. Never at the cost of the payment itself.
                 if (surplus > 0) offerSurplus(playerId, currencyId, surplus);
-                return normalised;
+                return new Applied(normalised, false);
             }
         }, plugin.getDbExecutor());
     }
@@ -1276,6 +1294,37 @@ public class CoinsManager {
         double taken = amountOf(currencyId, amount);
         if (taken <= 0) return CompletableFuture.completedFuture(false);
         return applyDelta(playerId, currencyId, -taken, true).thenApply(Objects::nonNull);
+    }
+
+    /**
+     * {@link #withdraw(UUID, String, double)}, telling a refusal from an outcome nobody knows.
+     *
+     * @return A future completing with {@link MoneyResult#SUCCESS}, {@link MoneyResult#FAILED}
+     *         (nothing taken) or {@link MoneyResult#UNKNOWN} (the database failed mid-way).
+     */
+    public CompletableFuture<MoneyResult> withdrawResult(UUID playerId, String currencyId, double amount) {
+        if (amount <= 0) return CompletableFuture.completedFuture(MoneyResult.SUCCESS);
+        double taken = amountOf(currencyId, amount);
+        if (taken <= 0) return CompletableFuture.completedFuture(MoneyResult.FAILED);
+        return applyDeltaDetailed(playerId, currencyId, -taken, true).thenApply(CoinsManager::resultOf);
+    }
+
+    /**
+     * {@link #deposit(UUID, String, double)}, telling a refusal from an outcome nobody knows.
+     *
+     * @return A future completing with {@link MoneyResult#SUCCESS}, {@link MoneyResult#FAILED}
+     *         (nothing credited) or {@link MoneyResult#UNKNOWN} (the database failed mid-way).
+     */
+    public CompletableFuture<MoneyResult> depositResult(UUID playerId, String currencyId, double amount) {
+        if (amount <= 0) return CompletableFuture.completedFuture(MoneyResult.SUCCESS);
+        double given = amountOf(currencyId, amount);
+        if (given <= 0) return CompletableFuture.completedFuture(MoneyResult.FAILED);
+        return applyDeltaDetailed(playerId, currencyId, given, false).thenApply(CoinsManager::resultOf);
+    }
+
+    private static MoneyResult resultOf(Applied applied) {
+        if (applied.balance() != null) return MoneyResult.SUCCESS;
+        return applied.unknown() ? MoneyResult.UNKNOWN : MoneyResult.FAILED;
     }
 
     /**
