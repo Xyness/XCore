@@ -176,7 +176,7 @@ Aliases: `/economy`, `/money`. The command was `/coins` before 1.0.7.
 |---|---|---|
 | `/eco` | All your balances | - |
 | `/eco balance [player] [currency]` | A balance | `xcore.economy.balance.others` for others |
-| `/eco pay <player> <amount> [currency]` | Send money | - |
+| `/eco pay <player> <amount> [currency]` | Send money | `xcore.economy.pay` (everyone by default) |
 | `/eco set <player> <amount> [currency]` | Set a balance | `xcore.economy.admin` |
 | `/eco add <player> <amount> [currency]` | Add to one | `xcore.economy.admin` |
 | `/eco remove <player> <amount> [currency]` | Take from one | `xcore.economy.admin` |

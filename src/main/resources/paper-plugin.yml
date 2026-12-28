@@ -19,3 +19,7 @@ dependencies:
     floodgate:
       required: false
       load: BEFORE
+permissions:
+  xcore.economy.pay:
+    description: Pay another player with /eco pay. Everyone has it; take it away to turn payments off.
+    default: true

@@ -103,7 +103,8 @@ public class EcoCommand {
 
                     // /eco pay <player> <amount> [currency]
                     .then(Commands.literal("pay")
-                        .requires(src -> src.getSender() instanceof Player)
+                        // Given to everyone (paper-plugin.yml): a server takes it away to turn payments off (F12).
+                        .requires(src -> src.getSender() instanceof Player && src.getSender().hasPermission("xcore.economy.pay"))
                         .then(Commands.argument("target", StringArgumentType.word())
                             .suggests(playerSuggestions)
                             .then(Commands.argument("amount", DoubleArgumentType.doubleArg(0.01))
