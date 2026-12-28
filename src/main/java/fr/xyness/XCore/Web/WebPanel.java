@@ -1337,8 +1337,16 @@ public class WebPanel {
         }
         // A request has to arrive whole within this time. Without it, four connections sending a byte now and then held
         // every thread below for good. The JDK reads it once per JVM: only set when nobody did.
+        // The property is the JVM's, not this server's: every JDK HttpServer of the process gets the
+        // same 30 s (F24). Set -Dsun.net.httpserver.maxReqTime=<seconds> on the command line to choose
+        // another value; XCore then leaves it alone.
         if (System.getProperty("sun.net.httpserver.maxReqTime") == null) {
             System.setProperty("sun.net.httpserver.maxReqTime", "30");
+            logger.sendDebug("Set the JVM property sun.net.httpserver.maxReqTime=30: it applies to every JDK HTTP server"
+                    + " in this process. Start Java with -Dsun.net.httpserver.maxReqTime=<seconds> to choose it yourself.");
+        } else {
+            logger.sendDebug("sun.net.httpserver.maxReqTime was already set to "
+                    + System.getProperty("sun.net.httpserver.maxReqTime") + ": left as it is.");
         }
         try {
             server = HttpServer.create(address, 0);
