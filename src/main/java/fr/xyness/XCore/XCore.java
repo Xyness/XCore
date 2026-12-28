@@ -767,10 +767,10 @@ public class XCore extends JavaPlugin {
 
                 // Scheduled payouts — one statement for every online player, not one per player.
                 if (config.getBoolean("economy.scheduled-payouts.enabled", false)) {
-                    long interval = config.getLong("economy.scheduled-payouts.interval-minutes", 60) * 60 * 20;
+                    long minutes = config.getLong("economy.scheduled-payouts.interval-minutes", 60);
                     double amount = config.getDouble("economy.scheduled-payouts.amount", 100);
                     String currency = config.getString("economy.scheduled-payouts.currency", "coins");
-                    schedulerAdapter.runAsyncTaskTimer(() -> {
+                    startRecurring("payout", minutes, () -> {
                         List<UUID> online = Bukkit.getOnlinePlayers().stream().map(Player::getUniqueId).toList();
                         if (online.isEmpty()) return;
                         // What is credited: the amount at the currency's precision, rounded down.
@@ -783,15 +783,15 @@ public class XCore extends JavaPlugin {
                                 if (player != null) notifyEconomy(player, "eco-payout-received", currency, paid);
                             }
                         });
-                    }, interval, interval);
+                    });
                 }
 
                 // Interest — same idea: the multiplication happens inside the database.
                 if (config.getBoolean("economy.interest.enabled", false)) {
-                    long interval = config.getLong("economy.interest.interval-minutes", 1440) * 60 * 20;
+                    long minutes = config.getLong("economy.interest.interval-minutes", 1440);
                     double rate = config.getDouble("economy.interest.rate", 0.01);
                     String currency = config.getString("economy.interest.currency", "coins");
-                    schedulerAdapter.runAsyncTaskTimer(() -> {
+                    startRecurring("interest", minutes, () -> {
                         List<UUID> online = Bukkit.getOnlinePlayers().stream().map(Player::getUniqueId).toList();
                         if (online.isEmpty()) return;
                         coinsManager.creditInterest(online, currency, rate).thenAccept(credited ->
@@ -802,7 +802,7 @@ public class XCore extends JavaPlugin {
                                 if (player == null || credit.amount() <= 0) return;
                                 notifyEconomy(player, "eco-interest-received", currency, credit.amount());
                             }));
-                    }, interval, interval);
+                    });
                 }
 
             } catch (Exception e) {
@@ -1268,6 +1268,29 @@ public class XCore extends JavaPlugin {
         if (!isAddonEnabled(LOGIN_EXTENSION)) return true;
         return Bukkit.getPluginManager().getPlugin(LOGIN_EXTENSION) == null
                 && (addonManager == null || !addonManager.foundJarOf(LOGIN_EXTENSION));
+    }
+
+    /**
+     * Runs an economy job every so many minutes, counted across restarts (see
+     * {@link fr.xyness.XCore.Economy.RecurringJob}). Checked every minute; each server keeps its own
+     * round, as each paid its own connected players before.
+     */
+    private void startRecurring(String job, long minutes, Runnable action) {
+        try {
+            fr.xyness.XCore.Economy.RecurringJob.createTable(dataSource);
+        } catch (java.sql.SQLException e) {
+            logger.sendError("Could not create the xcore_schedule table, economy " + job + " will not run: " + e.getMessage());
+            return;
+        }
+        var recurring = new fr.xyness.XCore.Economy.RecurringJob(dataSource,
+                "economy." + job + "@" + getServerName(), Math.max(1, minutes) * 60_000L);
+        schedulerAdapter.runAsyncTaskTimer(() -> {
+            try {
+                if (recurring.claimIfDue(System.currentTimeMillis())) action.run();
+            } catch (java.sql.SQLException e) {
+                logger.sendWarning("Could not check the economy " + job + " schedule: " + e.getMessage());
+            }
+        }, 20L * 60, 20L * 60);
     }
 
     /** @return Whether a login is refused when the player's row could not be read. */

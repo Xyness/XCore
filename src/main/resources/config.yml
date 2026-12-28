@@ -202,14 +202,15 @@ economy:
     enabled: false
     rates: {}
 
-  # Scheduled payouts
+  # Scheduled payouts, to the players connected when it is time. The interval is counted across
+  # restarts (the last run is kept in the database), so a daily restart does not reset it.
   scheduled-payouts:
     enabled: false
     interval-minutes: 60
     amount: 10.0
     currency: "dollar"
 
-  # Interest on balances
+  # Interest on balances, for the players connected when it is time. Counted across restarts too.
   interest:
     enabled: false
     rate: 0.01
