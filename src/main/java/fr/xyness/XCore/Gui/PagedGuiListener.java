@@ -24,7 +24,7 @@ public class PagedGuiListener implements Listener {
      */
     @EventHandler
     public void onClick(InventoryClickEvent event) {
-        if (event.getInventory().getHolder() instanceof PagedGui<?> gui) {
+        if (event.getInventory().getHolder(false) instanceof PagedGui<?> gui) {
             gui.handleClick(event);
         }
     }
@@ -36,7 +36,7 @@ public class PagedGuiListener implements Listener {
      */
     @EventHandler
     public void onDrag(InventoryDragEvent event) {
-        if (event.getInventory().getHolder() instanceof PagedGui<?>) {
+        if (event.getInventory().getHolder(false) instanceof PagedGui<?>) {
             event.setCancelled(true);
         }
     }
@@ -48,7 +48,7 @@ public class PagedGuiListener implements Listener {
      */
     @EventHandler
     public void onClose(InventoryCloseEvent event) {
-        if (event.getInventory().getHolder() instanceof PagedGui<?> gui) {
+        if (event.getInventory().getHolder(false) instanceof PagedGui<?> gui) {
             gui.stopBlinking();
         }
     }
@@ -62,7 +62,7 @@ public class PagedGuiListener implements Listener {
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
-        if (player.getOpenInventory().getTopInventory().getHolder() instanceof PagedGui<?> gui) {
+        if (player.getOpenInventory().getTopInventory().getHolder(false) instanceof PagedGui<?> gui) {
             gui.stopBlinking();
         }
     }
