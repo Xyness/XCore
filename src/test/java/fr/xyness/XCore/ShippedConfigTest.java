@@ -32,4 +32,12 @@ class ShippedConfigTest {
         assertEquals("auto", config.getString("migrate-premium-to-offline"));
         assertEquals("", config.getString("cross-server.secret"));
     }
+
+    @Test
+    void dashboardSharesNothingWithoutASession() throws Exception {
+        YamlConfiguration config = shipped();
+        assertEquals(false, config.getBoolean("web-dashboard.metrics-public", true));
+        assertEquals("", config.getString("web-dashboard.cors-origin"));
+        assertTrue(config.getStringList("web-dashboard.trusted-proxies").isEmpty());
+    }
 }

@@ -3,8 +3,8 @@
 // Every route is XCore's or a module's, unchanged: the token goes in an Authorization header, an
 // answer is JSON — or a file, for the exports a page offers. Three things are handled here once
 // rather than on every page. A route nobody
-// registered is answered by the panel's catch-all with index.html, so an answer that is not JSON
-// counts as missing. A 401 on any call means the session ran out while the page was open: the
+// registered is answered with a JSON 404 marked unknownRoute (index.html by older panels: an
+// answer that is not JSON counts as missing too). A 401 on any call means the session ran out while the page was open: the
 // dashboard goes back to the login screen and says so. And a 403 that names a permission is the
 // panel holding the reader to their in-game permissions: the error says which one, in the
 // reader's language, and the dashboard learns again what it may show.
@@ -142,6 +142,8 @@ async function read(response, path) {
       throw new ApiError(403, t("no-permission-operator"), [], body);
     }
   }
+  // A route nobody registered: missing, as when the panel answered it with index.html.
+  if (response.status === 404 && body && body.unknownRoute === true) throw new ApiError(404, "");
   if (!response.ok) {
     // Some refusals explain themselves in a second field: "Password refused" says little
     // without the policy sentence that follows it.

@@ -3267,7 +3267,10 @@ public class WebPanel {
         if (page > 0) offset = (page - 1) * limit;
 
         boolean filtered = search != null && !search.isBlank();
-        String where = filtered ? " WHERE player_name LIKE ?" : "";
+        // The search is taken as typed: % and _ match themselves, not any text (F25). "!" is the
+        // escape character because a backslash is read differently by MySQL and SQLite.
+        String where = filtered ? " WHERE player_name LIKE ? ESCAPE '!'" : "";
+        String pattern = filtered ? "%" + escapeLike(search.trim()) + "%" : null;
         JsonArray players = new JsonArray();
         JsonObject result = new JsonObject();
 
@@ -3278,10 +3281,24 @@ public class WebPanel {
 
         try (var conn = fr.xyness.XCore.API.XCoreApiProvider.get().getDataSource().getConnection()) {
             if (wantsTotal) {
-                try (var count = conn.prepareStatement("SELECT COUNT(*) FROM players" + where)) {
-                    if (filtered) count.setString(1, "%" + search + "%");
-                    try (var rs = count.executeQuery()) {
-                        if (rs.next()) result.addProperty("total", rs.getInt(1));
+                // Counting is a full scan: the same count is reused for a few seconds, while a
+                // reader pages through a search or several tabs show the same list (F25).
+                String countKey = filtered ? pattern : "";
+                long now = System.currentTimeMillis();
+                long[] known = playerCounts.get(countKey);
+                if (known != null && now - known[1] < PLAYER_COUNT_MILLIS) {
+                    result.addProperty("total", (int) known[0]);
+                } else {
+                    try (var count = conn.prepareStatement("SELECT COUNT(*) FROM players" + where)) {
+                        if (filtered) count.setString(1, pattern);
+                        try (var rs = count.executeQuery()) {
+                            if (rs.next()) {
+                                int total = rs.getInt(1);
+                                result.addProperty("total", total);
+                                if (playerCounts.size() > 256) playerCounts.clear();
+                                playerCounts.put(countKey, new long[]{total, now});
+                            }
+                        }
                     }
                 }
             }
@@ -3293,7 +3310,7 @@ public class WebPanel {
             try (var ps = conn.prepareStatement("SELECT " + columns + " FROM players" + where + order
                     + " LIMIT ? OFFSET ?")) {
                 int idx = 1;
-                if (filtered) ps.setString(idx++, "%" + search + "%");
+                if (filtered) ps.setString(idx++, pattern);
                 ps.setInt(idx++, limit);
                 ps.setInt(idx, offset);
                 try (var rs = ps.executeQuery()) {
@@ -3310,10 +3327,29 @@ public class WebPanel {
             }
         } catch (Exception e) {
             logger.sendWarning("Failed to load players for the dashboard: " + e.getMessage());
+            // An error, not an empty list: the page says it could not load rather than "no player" (F18).
+            sendJson(exchange, 500, "{\"error\":\"Database error\"}");
+            return;
         }
 
         result.add("players", players);
         sendJson(exchange, 200, result.toString());
+    }
+
+    /** How long a count of the players list is reused, in ms. */
+    private static final long PLAYER_COUNT_MILLIS = 5_000L;
+
+    /** Recent counts of the players list, by search pattern ("" for all): {count, when}. */
+    private final java.util.Map<String, long[]> playerCounts = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** A text for {@code LIKE ... ESCAPE '!'}: its {@code !}, {@code %} and {@code _} taken literally. */
+    static String escapeLike(String text) {
+        StringBuilder out = new StringBuilder(text.length() + 4);
+        for (char c : text.toCharArray()) {
+            if (c == '!' || c == '%' || c == '_') out.append('!');
+            out.append(c);
+        }
+        return out.toString();
     }
 
     private void handleMetrics(HttpExchange exchange) throws IOException {
@@ -3407,6 +3443,11 @@ public class WebPanel {
 
         String requestPath = exchange.getRequestURI().getPath();
         if (requestPath.equals("/")) requestPath = "/index.html";
+        // A route of the API nobody registered: a JSON 404, not the dashboard's page (F19).
+        if (requestPath.equals("/api") || requestPath.startsWith("/api/")) {
+            sendJson(exchange, 404, "{\"error\":\"Not found\",\"unknownRoute\":true}");
+            return;
+        }
 
         // Resolve file path safely (prevent directory traversal)
         Path filePath = webRoot.resolve(requestPath.substring(1)).normalize();
