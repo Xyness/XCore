@@ -87,6 +87,10 @@ public class CoinsManager {
     private static final java.time.Duration READ_SPACING = java.time.Duration.ofSeconds(5);
 
     private final XCore plugin;
+    private final EconomyStats stats = new EconomyStats();
+
+    /** @return Counters on the synchronous parts of the economy, for {@code /xcore diag}. */
+    public EconomyStats stats() { return stats; }
     /** Built aside and put in place in one write by {@link #loadCurrencies()}, never changed after. */
     private volatile Map<String, Currency> currencies = new LinkedHashMap<>();
     /** Replaced in one write by {@link #loadExchangeRates()}: other threads read it during a reload. */
@@ -954,6 +958,7 @@ public class CoinsManager {
 
         if (onTickThread()) {
             readBalancesSoon(playerId);
+            if (known == null) stats.unknownOnTick();
             return known != null ? known.value() : 0;
         }
 

@@ -436,6 +436,17 @@ public class XCoreCommand {
         out.append("  Breaker      : ").append(cache.getCircuitBreaker().getState()).append('\n');
         out.append('\n');
 
+        if (core.getCoinsManager() != null) {
+            fr.xyness.XCore.Economy.EconomyStats eco = core.getCoinsManager().stats();
+            out.append("[Economy]\n");
+            out.append("  Vault waits  : ").append(eco.vaultWaits()).append(String.format(java.util.Locale.US,
+                    ", mean %.1f ms, max %.1f ms, ", eco.vaultMeanMillis(), eco.vaultMaxMillis()))
+               .append(eco.vaultSlow()).append(" over 1 s, ").append(eco.vaultTimeouts()).append(" timed out\n");
+            out.append("  Tick misses  : ").append(eco.unknownBalancesOnTick())
+               .append(" balance(s) asked on a server thread before this server knew them (answered 0)\n");
+            out.append('\n');
+        }
+
         if (core.network() != null) {
             out.append("[Network]\n");
             for (fr.xyness.XCore.Network.ServerInfo info : core.network().servers()) {

@@ -77,7 +77,7 @@ public class VaultEconomyProvider implements Economy {
         // The withdrawal is therefore awaited (bounded) and its real outcome reported, rather than
         // checking has() and firing an update that may quietly take nothing.
         java.util.concurrent.CompletableFuture<Boolean> withdrawal = coins.withdraw(player.getUniqueId(), taken);
-        Boolean ok = await(withdrawal);
+        Boolean ok = await(withdrawal, "withdrawal", player);
         if (ok == null) {
             // Still running past the bound. The caller is told it failed, so whatever lands after
             // all is given back: otherwise the money would be gone with nothing in return.
@@ -116,7 +116,7 @@ public class VaultEconomyProvider implements Economy {
             return new EconomyResponse(0, getBalance(player), ResponseType.FAILURE, "Amount below the currency's precision.");
         }
         java.util.concurrent.CompletableFuture<Double> deposit = coins.deposit(player.getUniqueId(), given);
-        Double newBalance = await(deposit);
+        Double newBalance = await(deposit, "deposit", player);
         if (newBalance == null) {
             // Same as above: a deposit answered as failed must not land afterwards, or a caller that
             // retries or refunds on failure would pay twice.
@@ -148,14 +148,29 @@ public class VaultEconomyProvider implements Economy {
      *
      * @return The result, or {@code null} when it failed or did not complete in time.
      */
-    private static <T> T await(java.util.concurrent.CompletableFuture<T> future) {
+    private <T> T await(java.util.concurrent.CompletableFuture<T> future, String what, OfflinePlayer player) {
+        long start = System.nanoTime();
+        boolean timedOut = false;
         try {
             return future.get(10, java.util.concurrent.TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return null;
+        } catch (java.util.concurrent.TimeoutException e) {
+            timedOut = true;
+            return null;
         } catch (Exception e) {
             return null;
+        } finally {
+            // Counted for /xcore diag; a slow one is said in the console, at most once a minute:
+            // the wait holds the calling thread, which is usually the server's.
+            long waited = System.nanoTime() - start;
+            if (coins.stats().vaultWait(waited, timedOut)) {
+                org.bukkit.Bukkit.getLogger().warning("[XCore] Vault: a " + what + " for " + player.getUniqueId()
+                        + " held thread " + Thread.currentThread().getName() + " for " + (waited / 1_000_000) + " ms"
+                        + (timedOut ? " and timed out" : "") + " waiting for the database (Vault's API is synchronous)."
+                        + " /xcore diag counts these waits.");
+            }
         }
     }
 
