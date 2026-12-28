@@ -1339,6 +1339,124 @@ public class CoinsManager {
         return deposit(playerId, currencyId, amount).thenApply(v -> null);
     }
 
+    /** How a {@link #transfer} ended. */
+    public enum TransferResult {
+        /** Both sides moved, in one transaction. */
+        DONE,
+        /** The payer did not have the funds: nothing moved. */
+        INSUFFICIENT_FUNDS,
+        /** The payee has no row, the currency is unknown, or the database refused: nothing moved. */
+        FAILED
+    }
+
+    /**
+     * Takes an amount from one balance and credits another, in one database transaction: either
+     * both happen or neither does.
+     *
+     * <p>{@code /eco pay} and {@code /eco exchange} used to withdraw, then deposit in a second step,
+     * then refund when the deposit failed: a crash in between lost the money. Both amounts are
+     * brought down to their currency's precision first; the payee's balance is settled under its cap
+     * like any deposit (check {@link Money#room} first).</p>
+     *
+     * @param from         The payer.
+     * @param fromCurrency The currency taken.
+     * @param take         The amount taken.
+     * @param to           The payee (the payer itself for an exchange).
+     * @param toCurrency   The currency credited.
+     * @param give         The amount credited.
+     * @return A future completing with what happened.
+     */
+    public CompletableFuture<TransferResult> transfer(UUID from, String fromCurrency, double take,
+                                                      UUID to, String toCurrency, double give) {
+        Currency payerCurrency = currencies.get(fromCurrency);
+        Currency payeeCurrency = currencies.get(toCurrency);
+        if (payerCurrency == null || payeeCurrency == null) return CompletableFuture.completedFuture(TransferResult.FAILED);
+        double taken = amountOf(fromCurrency, take);
+        double given = amountOf(toCurrency, give);
+        if (taken <= 0 || given <= 0) return CompletableFuture.completedFuture(TransferResult.FAILED);
+        String fromColumn = col(fromCurrency);
+        String toColumn = col(toCurrency);
+        if (!SAFE_COLUMN.matcher(fromColumn).matches() || !SAFE_COLUMN.matcher(toColumn).matches()) {
+            logger().sendError("Refusing transfer: unsafe column name.");
+            return CompletableFuture.completedFuture(TransferResult.FAILED);
+        }
+
+        return CompletableFuture.supplyAsync(() -> {
+            // Both stripes, always in the same order, so two opposite transfers cannot deadlock.
+            Object first = lockFor(from);
+            Object second = lockFor(to);
+            if (System.identityHashCode(first) > System.identityHashCode(second)) {
+                Object swap = first; first = second; second = swap;
+            }
+            synchronized (first) {
+                synchronized (second) {
+                    return transferNow(from, payerCurrency, fromColumn, taken, to, payeeCurrency, toColumn, given);
+                }
+            }
+        }, plugin.getDbExecutor());
+    }
+
+    private TransferResult transferNow(UUID from, Currency payerCurrency, String fromColumn, double taken,
+                                       UUID to, Currency payeeCurrency, String toColumn, double given) {
+        Settled payer;
+        Settled payee;
+        try (Connection conn = api().getDataSource().getConnection()) {
+            boolean autoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try {
+                String fromGuarded = "COALESCE(" + fromColumn + ", 0)";
+                try (PreparedStatement ps = conn.prepareStatement("UPDATE players SET " + fromColumn + " = " + fromGuarded
+                        + " - ? WHERE server_uuid = ? AND " + fromGuarded + " >= ?")) {
+                    ps.setDouble(1, taken);
+                    ps.setString(2, from.toString());
+                    ps.setDouble(3, taken);
+                    if (ps.executeUpdate() == 0) {
+                        conn.rollback();
+                        try {
+                            Double actual = readColumn(conn, from, fromColumn);
+                            if (actual != null) refreshCachedBalance(from, payerCurrency.getId(), actual);
+                        } catch (SQLException ignored) {
+                            // The refusal stands either way.
+                        }
+                        return TransferResult.INSUFFICIENT_FUNDS;
+                    }
+                }
+                String toGuarded = "COALESCE(" + toColumn + ", 0)";
+                try (PreparedStatement ps = conn.prepareStatement("UPDATE players SET " + toColumn + " = " + toGuarded
+                        + " + ? WHERE server_uuid = ?")) {
+                    ps.setDouble(1, given);
+                    ps.setString(2, to.toString());
+                    if (ps.executeUpdate() == 0) {
+                        conn.rollback();
+                        return TransferResult.FAILED;
+                    }
+                }
+                Double payerNow = readColumn(conn, from, fromColumn);
+                Double payeeNow = readColumn(conn, to, toColumn);
+                if (payerNow == null || payeeNow == null) {
+                    conn.rollback();
+                    return TransferResult.FAILED;
+                }
+                payer = settle(conn, payerCurrency, fromColumn, from, payerNow);
+                payee = from.equals(to) && fromColumn.equals(toColumn)
+                        ? payer : settle(conn, payeeCurrency, toColumn, to, payeeNow);
+                conn.commit();
+            } catch (SQLException e) {
+                try { conn.rollback(); } catch (SQLException ignored) { }
+                throw e;
+            } finally {
+                try { conn.setAutoCommit(autoCommit); } catch (SQLException ignored) { }
+            }
+        } catch (SQLException e) {
+            logger().sendError("Transfer failed (" + from + " -> " + to + "): " + e.getMessage());
+            return TransferResult.FAILED;
+        }
+        refreshCachedBalance(from, payerCurrency.getId(), payer.balance());
+        refreshCachedBalance(to, payeeCurrency.getId(), payee.balance());
+        if (payee.surplus() > 0) offerSurplus(to, payeeCurrency.getId(), payee.surplus());
+        return TransferResult.DONE;
+    }
+
     /**
      * Removes an amount from a player's balance.
      *
@@ -1353,11 +1471,31 @@ public class CoinsManager {
         if (amountOf(currencyId, amount) <= 0) return CompletableFuture.completedFuture(null);
         return withdraw(playerId, currencyId, amount).thenCompose(ok -> {
             if (ok) return CompletableFuture.<Void>completedFuture(null);
-            return getBalanceAsync(playerId, currencyId).thenCompose(current ->
-                current > 0
-                    ? setBalance(playerId, currencyId, 0.0)
-                    : CompletableFuture.<Void>completedFuture(null));
+            // Short of funds: emptied in one statement guarded on the amount still being short. It
+            // used to read the balance then write 0, wiping a deposit that landed in between.
+            return emptyIfBelow(playerId, currencyId, amountOf(currencyId, amount));
         });
+    }
+
+    /** Sets a balance to 0 only while it is still below {@code amount}, in one statement. */
+    private CompletableFuture<Void> emptyIfBelow(UUID playerId, String currencyId, double amount) {
+        String column = col(currencyId);
+        if (!currencies.containsKey(currencyId) || !SAFE_COLUMN.matcher(column).matches()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        return CompletableFuture.runAsync(() -> {
+            synchronized (lockFor(playerId)) {
+                try (Connection conn = api().getDataSource().getConnection();
+                     PreparedStatement ps = conn.prepareStatement("UPDATE players SET " + column + " = 0 WHERE server_uuid = ? AND "
+                             + column + " > 0 AND " + column + " < ?")) {
+                    ps.setString(1, playerId.toString());
+                    ps.setDouble(2, amount);
+                    if (ps.executeUpdate() > 0) refreshCachedBalance(playerId, currencyId, 0);
+                } catch (SQLException e) {
+                    logger().sendError("Balance update failed for " + playerId + ": " + e.getMessage());
+                }
+            }
+        }, plugin.getDbExecutor());
     }
 
     /**

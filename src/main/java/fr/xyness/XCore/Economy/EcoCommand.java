@@ -509,47 +509,43 @@ public class EcoCommand {
                         return java.util.concurrent.CompletableFuture.completedFuture((Void) null);
                     }
 
-                    // This decides: the database refuses the withdrawal when the funds are not in the
-                    // row. removeBalance() emptied a balance that fell short and the target was paid
-                    // the full amount all the same.
-                    return coins().withdraw(player.getUniqueId(), resolved, amount).thenCompose(taken -> {
-                        if (!taken) {
-                            sender.sendMessage(lang().getComponent("eco-insufficient-funds",
-                                "balance", coins().format(resolved, coins().getBalance(player.getUniqueId(), resolved))));
-                            return java.util.concurrent.CompletableFuture.completedFuture((Void) null);
-                        }
-                        // The sender's money is out: from here it reaches the target, or comes back.
-                        // A cancelled event for the target, or a deposit that did not land, used to
-                        // keep it — and both players were told it had been paid, the log saying so too.
-                        return coins().getBalanceAsync(targetData.getUuid(), resolved)
-                            .thenCompose(oldTargetBal -> coins().fireBalanceChangeEvent(targetData.getUuid(), resolved,
-                                oldTargetBal, oldTargetBal + amount, BalanceChangeEvent.ChangeType.PAY))
-                            .thenCompose(targetCancelled -> targetCancelled
-                                ? java.util.concurrent.CompletableFuture.<Double>completedFuture(null)
-                                : coins().deposit(targetData.getUuid(), resolved, amount))
-                            .exceptionally(ex -> {
-                                plugin.logger().sendWarning("Pay command could not credit " + targetData.getName() + ": " + ex.getMessage());
-                                return null;
-                            })
-                            .thenCompose(credited -> {
-                                if (credited == null) {
-                                    return refund(player, resolved, amount, "eco-pay-not-credited", "target", targetData.getName());
-                                }
-                                sender.sendMessage(lang().getComponent("eco-pay-sent",
-                                    "amount", formatted, "target", targetData.getName(), "currency", resolved));
-
-                                Player target = Bukkit.getPlayer(targetData.getUuid());
-                                if (target != null && target.isOnline()) {
-                                    target.sendMessage(lang().getComponent("eco-pay-received",
-                                        "amount", formatted, "sender", player.getName(), "currency", resolved));
-                                }
-
-                                // Logged once both sides are done, with the amount that moved.
-                                coins().logTransaction(player.getUniqueId(), player.getName(), resolved, -amount, "PAY", targetData.getName(), "Paid " + formatted + " to " + targetData.getName());
-                                coins().logTransaction(targetData.getUuid(), targetData.getName(), resolved, amount, "PAY", player.getName(), "Received " + formatted + " from " + player.getName());
+                    // The target's event first: cancelled, nothing moves. Then both sides in one
+                    // transaction (CoinsManager.transfer): the database refuses it when the funds
+                    // are not in the row, and a crash can no longer leave the money taken and not
+                    // credited, as the old withdraw-then-deposit could.
+                    return coins().getBalanceAsync(targetData.getUuid(), resolved)
+                        .thenCompose(oldTargetBal -> coins().fireBalanceChangeEvent(targetData.getUuid(), resolved,
+                            oldTargetBal, oldTargetBal + amount, BalanceChangeEvent.ChangeType.PAY))
+                        .thenCompose(targetCancelled -> {
+                            if (targetCancelled) {
+                                sender.sendMessage(lang().getComponent("eco-pay-not-credited",
+                                    "amount", formatted, "currency", resolved, "target", targetData.getName()));
                                 return java.util.concurrent.CompletableFuture.completedFuture((Void) null);
-                            });
-                    });
+                            }
+                            return coins().transfer(player.getUniqueId(), resolved, amount, targetData.getUuid(), resolved, amount)
+                                .thenAccept(result -> {
+                                    switch (result) {
+                                        case INSUFFICIENT_FUNDS -> sender.sendMessage(lang().getComponent("eco-insufficient-funds",
+                                            "balance", coins().format(resolved, coins().getBalance(player.getUniqueId(), resolved))));
+                                        case FAILED -> sender.sendMessage(lang().getComponent("eco-pay-not-credited",
+                                            "amount", formatted, "currency", resolved, "target", targetData.getName()));
+                                        case DONE -> {
+                                            sender.sendMessage(lang().getComponent("eco-pay-sent",
+                                                "amount", formatted, "target", targetData.getName(), "currency", resolved));
+
+                                            Player target = Bukkit.getPlayer(targetData.getUuid());
+                                            if (target != null && target.isOnline()) {
+                                                target.sendMessage(lang().getComponent("eco-pay-received",
+                                                    "amount", formatted, "sender", player.getName(), "currency", resolved));
+                                            }
+
+                                            // Logged once both sides are done, with the amount that moved.
+                                            coins().logTransaction(player.getUniqueId(), player.getName(), resolved, -amount, "PAY", targetData.getName(), "Paid " + formatted + " to " + targetData.getName());
+                                            coins().logTransaction(targetData.getUuid(), targetData.getName(), resolved, amount, "PAY", player.getName(), "Received " + formatted + " from " + player.getName());
+                                        }
+                                    }
+                                });
+                        });
                 })
             ).exceptionally(ex -> {
                 plugin.logger().sendWarning("Pay command failed for " + player.getName() + ": " + ex.getMessage());
@@ -857,39 +853,36 @@ public class EcoCommand {
                     return java.util.concurrent.CompletableFuture.completedFuture((Void) null);
                 }
 
-                // Refused by the database when the funds are not there: nothing is credited then. The
-                // clamping removeBalance() took what was left and still credited the full exchange.
-                return coins().withdraw(player.getUniqueId(), resolvedFrom, cost).thenCompose(taken -> {
-                    if (!taken) {
-                        sender.sendMessage(lang().getComponent("eco-insufficient-funds",
-                            "balance", coins().format(resolvedFrom, coins().getBalance(player.getUniqueId(), resolvedFrom))));
-                        return java.util.concurrent.CompletableFuture.completedFuture((Void) null);
-                    }
-                    // Taken: from here the other currency is credited, or what was taken comes back.
-                    return coins().getBalanceAsync(player.getUniqueId(), resolvedTo)
-                        .thenCompose(oldToBal -> coins().fireBalanceChangeEvent(player.getUniqueId(), resolvedTo,
-                            oldToBal, oldToBal + received, BalanceChangeEvent.ChangeType.EXCHANGE))
-                        .thenCompose(toCancelled -> toCancelled
-                            ? java.util.concurrent.CompletableFuture.<Double>completedFuture(null)
-                            : coins().deposit(player.getUniqueId(), resolvedTo, received))
-                        .exceptionally(ex -> {
-                            plugin.logger().sendWarning("Exchange command could not credit " + player.getName() + ": " + ex.getMessage());
-                            return null;
-                        })
-                        .thenCompose(credited -> {
-                            if (credited == null) {
-                                return refund(player, resolvedFrom, cost, "eco-exchange-not-credited");
-                            }
-                            sender.sendMessage(lang().getComponent("eco-exchange-success",
-                                "from_amount", formattedFrom, "from_currency", resolvedFrom,
-                                "to_amount", formattedTo, "to_currency", resolvedTo));
-
-                            // Logged once both sides are done, with the amounts that moved.
-                            coins().logTransaction(player.getUniqueId(), player.getName(), resolvedFrom, -cost, "EXCHANGE", null, "Exchanged " + formattedFrom + " to " + formattedTo);
-                            coins().logTransaction(player.getUniqueId(), player.getName(), resolvedTo, received, "EXCHANGE", null, "Received " + formattedTo + " from exchange of " + formattedFrom);
+                // The credited currency's event first: cancelled, nothing moves. Then both balances
+                // in one transaction, refused by the database when the funds are not there.
+                return coins().getBalanceAsync(player.getUniqueId(), resolvedTo)
+                    .thenCompose(oldToBal -> coins().fireBalanceChangeEvent(player.getUniqueId(), resolvedTo,
+                        oldToBal, oldToBal + received, BalanceChangeEvent.ChangeType.EXCHANGE))
+                    .thenCompose(toCancelled -> {
+                        if (toCancelled) {
+                            sender.sendMessage(lang().getComponent("eco-exchange-not-credited",
+                                "amount", formattedFrom, "currency", resolvedFrom));
                             return java.util.concurrent.CompletableFuture.completedFuture((Void) null);
-                        });
-                });
+                        }
+                        return coins().transfer(player.getUniqueId(), resolvedFrom, cost, player.getUniqueId(), resolvedTo, received)
+                            .thenAccept(result -> {
+                                switch (result) {
+                                    case INSUFFICIENT_FUNDS -> sender.sendMessage(lang().getComponent("eco-insufficient-funds",
+                                        "balance", coins().format(resolvedFrom, coins().getBalance(player.getUniqueId(), resolvedFrom))));
+                                    case FAILED -> sender.sendMessage(lang().getComponent("eco-exchange-not-credited",
+                                        "amount", formattedFrom, "currency", resolvedFrom));
+                                    case DONE -> {
+                                        sender.sendMessage(lang().getComponent("eco-exchange-success",
+                                            "from_amount", formattedFrom, "from_currency", resolvedFrom,
+                                            "to_amount", formattedTo, "to_currency", resolvedTo));
+
+                                        // Logged once both sides are done, with the amounts that moved.
+                                        coins().logTransaction(player.getUniqueId(), player.getName(), resolvedFrom, -cost, "EXCHANGE", null, "Exchanged " + formattedFrom + " to " + formattedTo);
+                                        coins().logTransaction(player.getUniqueId(), player.getName(), resolvedTo, received, "EXCHANGE", null, "Received " + formattedTo + " from exchange of " + formattedFrom);
+                                    }
+                                }
+                            });
+                    });
             })
         ).exceptionally(ex -> {
             plugin.logger().sendWarning("Exchange command failed for " + player.getName() + ": " + ex.getMessage());
