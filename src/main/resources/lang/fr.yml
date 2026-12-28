@@ -257,6 +257,7 @@ update-available: "<red>[{addon}] Une mise à jour est disponible : <aqua>{versi
 # ---------------------------------------------------------------------------
 
 auth-unavailable: "<red>L'authentification est indisponible sur ce serveur pour le moment.\n<gray>Réessayez dans un instant."
+data-unavailable: "<red>Tes données de joueur n'ont pas pu être chargées pour le moment.\n<gray>Réessaie dans un instant."
 
 # ---------------------------------------------------------------------------
 # Deliveries: things handed over on join because they could not be given at

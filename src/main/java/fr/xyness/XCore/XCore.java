@@ -120,6 +120,7 @@ public class XCore extends JavaPlugin {
      * connections only means more threads waiting for one.
      */
     private volatile boolean migrateUuidChanges = true;
+    private volatile boolean refuseLoginWhenDataUnavailable = true;
     private ExecutorService dbExecutor;
 
     private ExecutorService buildPool(String name, int size) {
@@ -368,6 +369,7 @@ public class XCore extends JavaPlugin {
         langManager = new LangManager(this);
         logger.setDebug(config.getBoolean("debug", false));
         migrateUuidChanges = config.getBoolean("migrate-uuid-changes", true);
+        refuseLoginWhenDataUnavailable = config.getBoolean("refuse-login-when-data-unavailable", true);
         profiler.setEnabled(config.getBoolean("profiling", false));
 
         // ---- Database (HikariCP) ----
@@ -1245,6 +1247,9 @@ public class XCore extends JavaPlugin {
      * @return {@code true} when the row is migrated.
      */
     public boolean isMigrateUuidChanges() { return migrateUuidChanges; }
+
+    /** @return Whether a login is refused when the player's row could not be read. */
+    public boolean isRefuseLoginWhenDataUnavailable() { return refuseLoginWhenDataUnavailable; }
 
     /** @return The table and query builder entry point. */
     public fr.xyness.XCore.Database.TableManager tableManager() { return tableManager; }

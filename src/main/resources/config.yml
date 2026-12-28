@@ -41,6 +41,11 @@ server-name: "default"
 # and the player's data follows them at their next login.
 migrate-uuid-changes: true
 
+# Refuse a login when the player's data could not be read (database down, or no answer within 10
+# seconds), with a "try again in a moment" message. Turned off, the player comes in without their
+# data: balance shown as 0, payments to them failing, plugins seeing a player with no row.
+refuse-login-when-data-unavailable: true
+
 # MySQL / PostgreSQL settings (ignored for sqlite)
 database:
   host: localhost

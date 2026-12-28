@@ -256,6 +256,7 @@ update-available: "<dark_red>[{addon}] <red>An update is available: <underlined>
 # ---------------------------------------------------------------------------
 
 auth-unavailable: "<red>Authentication is unavailable on this server right now.\n<gray>Please try again in a moment."
+data-unavailable: "<red>Your player data could not be loaded right now.\n<gray>Please try again in a moment."
 
 # ---------------------------------------------------------------------------
 # Deliveries: things handed over on join because they could not be given at

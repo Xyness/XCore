@@ -478,7 +478,7 @@ public class XCoreCommand {
         out.append("[Core settings]\n");
         for (String key : new String[]{"language", "debug", "profiling", "database-type", "cross-server.enabled",
                 "cross-server.redis.enabled", "web-dashboard.enabled", "economy.enabled",
-                "cache.max-size", "cache.ttl-minutes", "migrate-uuid-changes"}) {
+                "cache.max-size", "cache.ttl-minutes", "migrate-uuid-changes", "refuse-login-when-data-unavailable"}) {
             out.append("  ").append(String.format("%-28s", key)).append(" = ")
                .append(core.getConfig().get(key)).append('\n');
         }

@@ -130,6 +130,9 @@ public class PlayerDAO extends AbstractDAO {
                 main.logger().sendDebug("[DAO] Inserted player " + p + ".");
             } catch (SQLException e) {
 				main.logger().sendError("[DAO] Failed to insert player " + p + " : " + e.getMessage());
+				// Failing, not completing: the caller used to cache a blank row and announce a new
+				// player whose row did not exist.
+				throw new java.util.concurrent.CompletionException(e);
 			}
         });
     }
@@ -138,7 +141,8 @@ public class PlayerDAO extends AbstractDAO {
 	 * Finds a player by their server UUID asynchronously.
 	 *
 	 * @param uuid The server-side UUID string.
-	 * @return A future containing an {@link Optional} with the player data, or empty if not found.
+	 * @return A future containing an {@link Optional} with the player data, or empty if not found;
+	 *         failing when the database could not answer.
 	 */
     public CompletableFuture<Optional<PlayerData>> findByServerUuidAsync(String uuid) {
         return supplyAsync(() -> {
@@ -151,8 +155,9 @@ public class PlayerDAO extends AbstractDAO {
                 }
             } catch (SQLException e) {
 				main.logger().sendError("[DAO] Failed to get player by uuid '" + uuid + "' : " + e.getMessage());
+				// A failed read is not "no such player": answered empty, it was cached as one.
+				throw e;
 			}
-            return Optional.empty();
         });
     }
 
@@ -160,7 +165,8 @@ public class PlayerDAO extends AbstractDAO {
 	 * Finds a player by their name asynchronously (case-insensitive).
 	 *
 	 * @param name The player name to search for.
-	 * @return A future containing an {@link Optional} with the player data, or empty if not found.
+	 * @return A future containing an {@link Optional} with the player data, or empty if not found;
+	 *         failing when the database could not answer.
 	 */
     public CompletableFuture<Optional<PlayerData>> findByNameAsync(String name) {
         return supplyAsync(() -> {
@@ -173,8 +179,9 @@ public class PlayerDAO extends AbstractDAO {
                 }
             } catch (SQLException e) {
 				main.logger().sendError("[DAO] Failed to get player by name '" + name + "' : " + e.getMessage());
+				// A failed read is not "no such player": answered empty, it was cached as one.
+				throw e;
 			}
-            return Optional.empty();
         });
     }
 
@@ -581,6 +588,7 @@ public class PlayerDAO extends AbstractDAO {
                 main.logger().sendDebug("[DAO] Batch select " + uuids.size() + " players, found " + result.size() + ".");
             } catch (SQLException e) {
                 main.logger().sendError("[DAO] Failed to batch get players : " + e.getMessage());
+                throw e;
             }
             for (String uuid : uuids) {
                 result.putIfAbsent(uuid, Optional.empty());

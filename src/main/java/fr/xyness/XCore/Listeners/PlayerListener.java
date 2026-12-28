@@ -111,6 +111,9 @@ public class PlayerListener implements Listener {
 
         private final AtomicInteger state;
 
+        /** Set once the player's row was read (found or not): what is still pending is not the database's. */
+        volatile boolean dataRead;
+
         /** @param awaited Whether a login waits for it; a recognition nobody waits for never moves. */
         Recognition(boolean awaited) {
             this.state = new AtomicInteger(awaited ? OPEN : CLOSED);
@@ -214,8 +217,11 @@ public class PlayerListener implements Listener {
      */
     @EventHandler(priority = EventPriority.LOW)
     public void onPreLoginRecognise(AsyncPlayerPreLoginEvent event) {
-        if (!core.isMigrateUuidChanges()) return;
         if (event.getLoginResult() != Result.ALLOWED) return;
+        if (!core.isMigrateUuidChanges()) {
+            guardDataRead(event);
+            return;
+        }
 
         UUID playerId = event.getUniqueId();
         String playerName = event.getName();
@@ -227,6 +233,10 @@ public class PlayerListener implements Listener {
         try {
             found = arrival.get(IDENTITY_WAIT_SECONDS, TimeUnit.SECONDS);
         } catch (TimeoutException slow) {
+            if (!recognition.dataRead && recognition.close()) {
+                refuseWithoutData(event, playerName, "the database did not answer within " + IDENTITY_WAIT_SECONDS + "s");
+                return;
+            }
             if (recognition.close()) {
                 core.logger().sendWarning("Recognising " + escape(playerName) + " took more than " + IDENTITY_WAIT_SECONDS
                         + "s (database or Mojang slow): the login goes on, and nothing is moved for it any more."
@@ -252,6 +262,7 @@ public class PlayerListener implements Listener {
             return;
         } catch (ExecutionException e) {
             // Said where it failed; the late pass reports it again with the outcome.
+            refuseWithoutData(event, playerName, rootMessage(e));
             return;
         }
         if (found.kind() != Arrival.Kind.MOVED) return;
@@ -267,6 +278,42 @@ public class PlayerListener implements Listener {
         } catch (ExecutionException e) {
             // Never thrown: each handler's outcome is reported by UuidChanges.
         }
+    }
+
+    /**
+     * With {@code migrate-uuid-changes} off, nothing else waits for the player's row before the login
+     * goes on: read it here, bounded, so that a database that cannot answer refuses the login rather
+     * than letting the player in with no data.
+     */
+    private void guardDataRead(AsyncPlayerPreLoginEvent event) {
+        if (!core.isRefuseLoginWhenDataUnavailable()) return;
+        String playerName = event.getName();
+        try {
+            core.playerCache().loadPlayer(event.getUniqueId(), playerName).get(IDENTITY_WAIT_SECONDS, TimeUnit.SECONDS);
+        } catch (TimeoutException slow) {
+            refuseWithoutData(event, playerName, "the database did not answer within " + IDENTITY_WAIT_SECONDS + "s");
+        } catch (ExecutionException failed) {
+            refuseWithoutData(event, playerName, rootMessage(failed));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * Refuses a login whose player data could not be read, when {@code refuse-login-when-data-unavailable}
+     * is on. A player let in with no row reads a balance of 0, every deposit and withdrawal fails
+     * (there is no row to update) and the plugins see a player without data.
+     *
+     * @param event  The pre-login event.
+     * @param name   The player's name.
+     * @param reason What went wrong, for the console.
+     */
+    private void refuseWithoutData(AsyncPlayerPreLoginEvent event, String name, String reason) {
+        if (!core.isRefuseLoginWhenDataUnavailable()) return;
+        event.disallow(Result.KICK_OTHER, core.langManager().getComponent("data-unavailable"));
+        core.logger().sendWarning("Refused the login of " + escape(name) + ": their data could not be read ("
+                + escape(reason) + "). Set refuse-login-when-data-unavailable: false in XCore's config.yml to let"
+                + " players in anyway.");
     }
 
     /**
@@ -328,6 +375,7 @@ public class PlayerListener implements Listener {
         var sync = core.getSyncManager();
         if (sync != null && sync.isRunning()) core.playerCache().invalidateByUuid(playerId);
         return core.playerCache().loadPlayer(playerId, playerName).thenComposeAsync(loaded -> {
+            recognition.dataRead = true;
             if (loaded.isPresent()) return CompletableFuture.completedFuture(Arrival.known(loaded.get()));
             if (!core.isMigrateUuidChanges()) return CompletableFuture.completedFuture(Arrival.fresh(null));
 
@@ -648,6 +696,8 @@ public class PlayerListener implements Listener {
         core.playerDAO().insertAsync(playerData).thenRun(() -> {
             // Cache the new player in both UUID and name caches
             core.playerCache().addOrUpdateToCache(playerData);
+            // Another server may have looked this player up already and cached "nobody".
+            core.invalidateElsewhere(playerId);
 
             // A player can join before this row exists, and the balances read at join found none.
             CoinsManager coins = core.getCoinsManager();

@@ -1017,10 +1017,28 @@ public class PlayerCache<P> {
     // future already completed, so a callback chained on it runs at once on the calling thread; on a
     // miss the future completes on a pool thread, once Redis or the database has answered.
 
-    public CompletableFuture<Optional<P>> getPlayer(UUID playerId) { return uuidToPlayers.get(playerId); }
-    public CompletableFuture<Map<UUID, Optional<P>>> getPlayers(List<UUID> playerIds) { return uuidToPlayers.getAll(playerIds); }
+    //
+    // A lookup the database could not answer is not cached (Caffeine drops a failed load, and the next
+    // lookup asks again), but these getters still answer it as "no such player", as they always have:
+    // the plugins built on XCore chain on them without handling a failure. loadPlayer() is the one
+    // that lets the failure through, so that a login can tell the two apart.
+
+    public CompletableFuture<Optional<P>> getPlayer(UUID playerId) { return orEmpty(uuidToPlayers.get(playerId)); }
+    public CompletableFuture<Map<UUID, Optional<P>>> getPlayers(List<UUID> playerIds) {
+        return uuidToPlayers.getAll(playerIds).exceptionally(error -> {
+            Map<UUID, Optional<P>> none = new java.util.HashMap<>();
+            for (UUID id : playerIds) none.put(id, Optional.empty());
+            return none;
+        });
+    }
     public Optional<P> getPlayerSync(UUID playerId) { Optional<P> p = uuidToPlayers.synchronous().getIfPresent(playerId); return p == null ? Optional.empty() : p; }
-    public CompletableFuture<Optional<P>> getPlayer(String playerName) { return nameToPlayers.get(playerName.toLowerCase()); }
+    public CompletableFuture<Optional<P>> getPlayer(String playerName) { return orEmpty(nameToPlayers.get(playerName.toLowerCase())); }
+
+    /** A lookup that failed, answered as empty for the callers that expect no failure. */
+    private CompletableFuture<Optional<P>> orEmpty(CompletableFuture<Optional<P>> lookup) {
+        if (lookup.isDone() && !lookup.isCompletedExceptionally()) return lookup;
+        return lookup.exceptionally(error -> Optional.empty());
+    }
     public Optional<P> getPlayerSync(String playerName) { Optional<P> p = nameToPlayers.synchronous().getIfPresent(playerName.toLowerCase()); return p == null ? Optional.empty() : p; }
 
     // -- Temp data --
