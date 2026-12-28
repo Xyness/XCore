@@ -295,6 +295,13 @@ public class XCore extends JavaPlugin {
      * Whether the server is Prism, with its dashboard's API. Checked here, by name: the bridge's class
      * names that API, and must never load on another server.
      */
+    /** Whether a database host is this machine. */
+    private static boolean isLoopback(String host) {
+        if (host == null) return true;
+        String value = host.trim().toLowerCase(java.util.Locale.ROOT);
+        return value.isEmpty() || value.equals("localhost") || value.startsWith("127.") || value.equals("::1") || value.equals("[::1]");
+    }
+
     private static boolean onPrism() {
         try {
             Class.forName("io.prismmc.prism.dashboard.Dashboard");
@@ -390,7 +397,18 @@ public class XCore extends JavaPlugin {
                     String dbName = config.getString("database.name", "xcore");
                     int poolSize = clamp(config.getInt("database.pool-size", 10), 1, 100, "database.pool-size");
                     hikaConfig.setDriverClassName("com.mysql.cj.jdbc.Driver");
-                    hikaConfig.setJdbcUrl("jdbc:mysql://" + host + ":" + port + "/" + dbName + "?useSSL=" + config.getBoolean("database.ssl", false) + "&allowPublicKeyRetrieval=true&characterEncoding=utf8");
+                    boolean ssl = config.getBoolean("database.ssl", false);
+                    // Lets the driver ask the server for its RSA key to send the password with, which is
+                    // what MySQL 8 needs without SSL; on a network someone else controls, that key can be
+                    // theirs (F1). Kept on when missing, so an existing setup still connects.
+                    boolean keyRetrieval = config.getBoolean("database.allow-public-key-retrieval", true);
+                    if (!ssl && !isLoopback(host)) {
+                        logger.sendWarning("database.ssl is false and MySQL is at " + host + ": the connection is not encrypted"
+                                + (keyRetrieval ? ", and the password can be read by whoever controls the network on the way" : "")
+                                + ". Turn database.ssl on, or keep the database on this machine or a private network.");
+                    }
+                    hikaConfig.setJdbcUrl("jdbc:mysql://" + host + ":" + port + "/" + dbName + "?useSSL=" + ssl
+                            + "&allowPublicKeyRetrieval=" + keyRetrieval + "&characterEncoding=utf8");
                     hikaConfig.setUsername(config.getString("database.username", "root"));
                     hikaConfig.setPassword(config.getString("database.password", ""));
                     hikaConfig.setPoolName("MySQLPool");
@@ -556,9 +574,10 @@ public class XCore extends JavaPlugin {
                 JedisPoolConfig poolConfig = new JedisPoolConfig();
                 poolConfig.setMaxTotal(16); poolConfig.setMaxIdle(8); poolConfig.setMinIdle(2);
 
-                jedisPool = (redisPassword != null && !redisPassword.isEmpty())
-                    ? new JedisPool(poolConfig, redisHost, redisPort, 2000, redisPassword, redisDb)
-                    : new JedisPool(poolConfig, redisHost, redisPort, 2000, null, redisDb);
+                // TLS to Redis when it is set up for it (F1); off by default, as before.
+                boolean redisSsl = config.getBoolean("cross-server.redis.ssl", false);
+                jedisPool = new JedisPool(poolConfig, redisHost, redisPort, 2000,
+                        (redisPassword != null && !redisPassword.isEmpty()) ? redisPassword : null, redisDb, redisSsl);
 
                 try (Jedis jedis = jedisPool.getResource()) { jedis.ping(); }
                 logger.sendInfo("Redis cache enabled (" + redisHost + ":" + redisPort + ").");

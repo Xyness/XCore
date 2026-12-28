@@ -292,7 +292,7 @@ database:
   host: localhost
   port: 3306
   name: xcore
-  username: root
+  username: xcore
   password: ""
 
 cross-server:
@@ -334,9 +334,10 @@ database:
   host: localhost
   port: 3306
   name: xcore
-  username: root
+  username: xcore         # a user of its own, not root
   password: ""
-  ssl: false
+  ssl: false              # encrypts the connection; the console warns when MySQL is remote without it
+  allow-public-key-retrieval: true  # MySQL 8 without ssl needs it to send the password
   pool-size: 10
 
 # Requires MySQL or PostgreSQL, not compatible with SQLite.
@@ -349,6 +350,7 @@ cross-server:
     port: 6379
     password: ""
     database: 0
+    ssl: false           # TLS to Redis
     ttl: 3600            # seconds, for cached player data
   heartbeat-seconds: 10  # how often a server announces itself to the others
   sync:

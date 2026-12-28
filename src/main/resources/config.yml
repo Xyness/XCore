@@ -58,9 +58,15 @@ database:
   host: localhost
   port: 3306
   name: xcore
-  username: root
+  # A user of its own for XCore, with rights on this database only; avoid root.
+  username: xcore
   password: ""
+  # Encrypts the connection to MySQL/PostgreSQL. Without it, keep the database on this machine or
+  # a private network: the console warns at start when MySQL is elsewhere and ssl is off.
   ssl: false
+  # MySQL 8 without ssl: let the driver fetch the server's key to send the password. Needed by
+  # most setups without ssl; on a network you do not control, turn ssl on instead.
+  allow-public-key-retrieval: true
   pool-size: 10
 
 # Cross-server (multi-server network)
@@ -76,6 +82,8 @@ cross-server:
     port: 6379
     password: ""
     database: 0
+    # TLS to Redis (Redis 6+ set up with tls-port, or a managed Redis). Read at startup.
+    ssl: false
     # TTL in seconds for cached player data
     ttl: 3600
 
