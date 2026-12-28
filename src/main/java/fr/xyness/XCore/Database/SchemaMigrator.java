@@ -77,33 +77,113 @@ public class SchemaMigrator {
         steps.sort((a, b) -> Integer.compare(a.version(), b.version()));
         try (Connection conn = dataSource.getConnection()) {
             ensureTable(conn);
-            int current = readVersion(conn);
-            int applied = current;
-
-            for (Step step : steps) {
-                if (step.version() <= current) continue;
-
-                boolean previousAutoCommit = conn.getAutoCommit();
-                conn.setAutoCommit(false);
-                try {
-                    step.body().apply(conn);
-                    writeVersion(conn, step.version());
-                    conn.commit();
-                    applied = step.version();
-                } catch (Exception e) {
-                    try { conn.rollback(); } catch (SQLException ignored) {}
-                    throw new SQLException("Migration " + namespace + " v" + step.version()
-                            + " failed : " + e.getMessage(), e);
-                } finally {
-                    try { conn.setAutoCommit(previousAutoCommit); } catch (SQLException ignored) {}
-                }
+            // Two servers of a network starting together both read the old version and both applied
+            // the same step (under MySQL, DDL commits on its own: the transaction did not protect it).
+            // One at a time now, and the version is read once the lock is held.
+            if (!lock(conn)) {
+                throw new SQLException("another server has been migrating " + namespace + " for more than "
+                        + LOCK_WAIT_SECONDS + " seconds; nothing was applied, restart to try again");
             }
-            return applied;
+            try {
+                return applySteps(conn);
+            } finally {
+                unlock(conn);
+            }
         } catch (SQLException e) {
             java.util.logging.Logger.getLogger("XCore").severe(
                     "Schema migration for " + namespace + " stopped : " + e.getMessage());
             return -1;
         }
+    }
+
+    /** How long a server waits for another one's migration of the same namespace. */
+    private static final int LOCK_WAIT_SECONDS = 60;
+
+    /** The name of the lock for this namespace, at most 64 characters (MySQL's limit). */
+    private String lockName() {
+        String name = "xcore_migrate_" + namespace;
+        return name.length() <= 64 ? name : name.substring(0, 64);
+    }
+
+    /**
+     * Takes the network-wide lock of this namespace: {@code GET_LOCK} under MySQL, an advisory lock
+     * under PostgreSQL. SQLite is one file on one machine and needs none.
+     *
+     * @return {@code false} when it could not be had in time.
+     */
+    private boolean lock(Connection conn) throws SQLException {
+        switch (databaseType) {
+            case MYSQL -> {
+                try (PreparedStatement ps = conn.prepareStatement("SELECT GET_LOCK(?, ?)")) {
+                    ps.setString(1, lockName());
+                    ps.setInt(2, LOCK_WAIT_SECONDS);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        return rs.next() && rs.getInt(1) == 1;
+                    }
+                }
+            }
+            case POSTGRESQL -> {
+                long deadline = System.currentTimeMillis() + LOCK_WAIT_SECONDS * 1000L;
+                while (true) {
+                    try (PreparedStatement ps = conn.prepareStatement("SELECT pg_try_advisory_lock(hashtext(?))")) {
+                        ps.setString(1, lockName());
+                        try (ResultSet rs = ps.executeQuery()) {
+                            if (rs.next() && rs.getBoolean(1)) return true;
+                        }
+                    }
+                    if (System.currentTimeMillis() >= deadline) return false;
+                    try {
+                        Thread.sleep(250);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return false;
+                    }
+                }
+            }
+            default -> {
+                return true;
+            }
+        }
+    }
+
+    private void unlock(Connection conn) {
+        String sql = switch (databaseType) {
+            case MYSQL -> "SELECT RELEASE_LOCK(?)";
+            case POSTGRESQL -> "SELECT pg_advisory_unlock(hashtext(?))";
+            default -> null;
+        };
+        if (sql == null) return;
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, lockName());
+            ps.executeQuery().close();
+        } catch (SQLException ignored) {
+            // Released anyway when the connection closes.
+        }
+    }
+
+    private int applySteps(Connection conn) throws SQLException {
+        int current = readVersion(conn);
+        int applied = current;
+
+        for (Step step : steps) {
+            if (step.version() <= current) continue;
+
+            boolean previousAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try {
+                step.body().apply(conn);
+                writeVersion(conn, step.version());
+                conn.commit();
+                applied = step.version();
+            } catch (Exception e) {
+                try { conn.rollback(); } catch (SQLException ignored) {}
+                throw new SQLException("Migration " + namespace + " v" + step.version()
+                        + " failed : " + e.getMessage(), e);
+            } finally {
+                try { conn.setAutoCommit(previousAutoCommit); } catch (SQLException ignored) {}
+            }
+        }
+        return applied;
     }
 
     /** @return The version currently recorded for this namespace, 0 when there is none. */
