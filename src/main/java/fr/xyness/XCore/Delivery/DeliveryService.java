@@ -32,6 +32,9 @@ public class DeliveryService {
 
     private static final String TABLE = "xcore_deliveries";
 
+    /** {@code claimed} while an item is being handed over: held by one claim, not yet closed. */
+    private static final int HANDING = 2;
+
     private final XCore main;
 
     /** Whether to hand deliveries over automatically when a player joins. */
@@ -86,6 +89,18 @@ public class DeliveryService {
             }
             SqlUtils.createIndexIfNotExists(conn, main.getDatabaseType(),
                     "idx_" + TABLE + "_owner", TABLE, "player_uuid, claimed");
+            // Items held while being handed over (claimed = 2) by a server that stopped before it
+            // could close them: they may or may not have reached the player. Never handed over
+            // again on their own (that could duplicate them); an admin decides.
+            try (Statement stmt = conn.createStatement();
+                 ResultSet rs = stmt.executeQuery("SELECT COUNT(*) FROM " + TABLE + " WHERE claimed = " + HANDING)) {
+                int held = rs.next() ? rs.getInt(1) : 0;
+                if (held > 0) {
+                    main.logger().sendWarning(held + " delivered item(s) in " + TABLE + " were being handed over when a"
+                            + " server stopped (claimed = 2): they may already be in the players' inventories, so they"
+                            + " are not handed over again. Set claimed back to 0 for those that never arrived.");
+                }
+            }
         } catch (SQLException e) {
             main.logger().sendError("Failed to create the delivery table : " + e.getMessage());
         }
@@ -284,9 +299,12 @@ public class DeliveryService {
      * Hands over everything a player can take right now.
      *
      * <p>Money always goes through: its row is closed first ({@code claimed = 0} to {@code 1}, so
-     * only one claim can win it), paid next, and reopened when the deposit fails. An item is only
-     * marked as taken once it is in the inventory, so a full inventory postpones it instead of
-     * losing it. Only one claim runs at a time for a given player.</p>
+     * only one claim can win it), paid next, and reopened when the deposit fails. An item row is
+     * held first ({@code 0} to {@code 2}, so only one claim on the whole network can win it), given
+     * next, then closed ({@code 2} to {@code 1}); one that does not fit (full inventory, player
+     * gone) goes back to {@code 0} and waits. It used to be given first and closed after, so two
+     * servers claiming at once, or a crash in between, handed it over twice. Only one claim runs at
+     * a time for a given player on this server.</p>
      *
      * @param player The player, who must be online.
      * @return A future completing with the number of deliveries handed over.
@@ -340,39 +358,72 @@ public class DeliveryService {
             if (items.isEmpty()) return CompletableFuture.completedFuture(paid);
 
             int paidCount = paid;
-            CompletableFuture<Integer> done = new CompletableFuture<>();
-            // The retired callback matters: on Folia a task for a player who has just logged out is
-            // dropped without a word, and the claim would never finish.
-            main.schedulerAdapter().runEntityTask(player, () -> {
-                List<Long> handed = new ArrayList<>();
-                int given = 0;
-                for (Delivery delivery : items) {
-                    if (!player.isOnline()) break;
-                    ItemStack item = delivery.item();
-                    if (item == null) {
-                        // Nothing readable in the row; close it rather than retry forever.
+            return holdItems(items).thenCompose(held -> {
+                if (held.isEmpty()) return CompletableFuture.completedFuture(paidCount);
+                CompletableFuture<Integer> done = new CompletableFuture<>();
+                // The retired callback matters: on Folia a task for a player who has just logged out is
+                // dropped without a word, and the claim would never finish.
+                main.schedulerAdapter().runEntityTask(player, () -> {
+                    List<Long> handed = new ArrayList<>();
+                    List<Long> kept = new ArrayList<>();
+                    int given = 0;
+                    for (Delivery delivery : held) {
+                        ItemStack item = delivery.item();
+                        if (item == null) {
+                            // Nothing readable in the row; close it rather than retry forever.
+                            handed.add(delivery.id());
+                            continue;
+                        }
+                        if (!player.isOnline() || Items.roomFor(player.getInventory(), item) < item.getAmount()) {
+                            kept.add(delivery.id());
+                            continue;
+                        }
+                        Items.give(player, item);
                         handed.add(delivery.id());
-                        continue;
+                        given++;
                     }
-                    if (Items.roomFor(player.getInventory(), item) < item.getAmount()) continue;
-                    Items.give(player, item);
-                    handed.add(delivery.id());
-                    given++;
-                }
-                if (handed.isEmpty()) {
-                    done.complete(paidCount);
-                    return;
-                }
-                int givenCount = given;
-                markClaimed(handed).thenAccept(closed -> {
-                    if (closed < handed.size()) {
-                        main.logger().sendError("Only " + closed + " of " + handed.size()
-                                + " delivered items of " + owner + " could be closed.");
-                    }
-                    done.complete(paidCount + givenCount);
+                    int givenCount = given;
+                    CompletableFuture<Integer> closing = handed.isEmpty()
+                            ? CompletableFuture.completedFuture(0) : moveClaimed(handed, HANDING, 1);
+                    CompletableFuture<Integer> reopening = kept.isEmpty()
+                            ? CompletableFuture.completedFuture(0) : moveClaimed(kept, HANDING, 0);
+                    closing.thenCombine(reopening, (closed, reopened) -> {
+                        if (closed < handed.size()) {
+                            main.logger().sendError("Only " + closed + " of " + handed.size()
+                                    + " delivered items of " + owner + " could be closed (left at claimed = 2).");
+                        }
+                        if (reopened < kept.size()) {
+                            main.logger().sendError("Only " + reopened + " of " + kept.size()
+                                    + " held deliveries of " + owner + " could be put back (left at claimed = 2).");
+                        }
+                        return null;
+                    }).whenComplete((v, error) -> done.complete(paidCount + givenCount));
+                }, () -> {
+                    List<Long> ids = new ArrayList<>();
+                    for (Delivery delivery : held) ids.add(delivery.id());
+                    moveClaimed(ids, HANDING, 0).whenComplete((n, error) -> done.complete(paidCount));
                 });
-            }, () -> done.complete(paidCount));
-            return done;
+                return done;
+            });
+        });
+    }
+
+    /**
+     * Holds item deliveries for this claim ({@code claimed} 0 to 2), one row at a time so that each
+     * row goes to exactly one claim on the whole network.
+     *
+     * @param items The pending item deliveries.
+     * @return A future completing with those this claim now holds.
+     */
+    private CompletableFuture<List<Delivery>> holdItems(List<Delivery> items) {
+        List<CompletableFuture<Boolean>> holds = new ArrayList<>(items.size());
+        for (Delivery delivery : items) holds.add(setClaimed(delivery.id(), 0, HANDING));
+        return CompletableFuture.allOf(holds.toArray(new CompletableFuture[0])).thenApply(v -> {
+            List<Delivery> held = new ArrayList<>();
+            for (int i = 0; i < items.size(); i++) {
+                if (Boolean.TRUE.equals(holds.get(i).getNow(false))) held.add(items.get(i));
+            }
+            return held;
         });
     }
 
@@ -454,16 +505,23 @@ public class DeliveryService {
         });
     }
 
-    private CompletableFuture<Integer> markClaimed(List<Long> ids) {
+    /**
+     * Moves several deliveries from one state to another, only those still in the first.
+     *
+     * @return A future completing with the number of rows changed.
+     */
+    private CompletableFuture<Integer> moveClaimed(List<Long> ids, int from, int to) {
         return CompletableFuture.supplyAsync(() -> {
             String placeholders = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
             try (Connection conn = main.getDataSource().getConnection();
                  PreparedStatement ps = conn.prepareStatement("UPDATE " + TABLE
-                         + " SET claimed = 1 WHERE id IN (" + placeholders + ") AND claimed = 0")) {
-                for (int i = 0; i < ids.size(); i++) ps.setLong(i + 1, ids.get(i));
+                         + " SET claimed = ? WHERE id IN (" + placeholders + ") AND claimed = ?")) {
+                ps.setInt(1, to);
+                for (int i = 0; i < ids.size(); i++) ps.setLong(i + 2, ids.get(i));
+                ps.setInt(ids.size() + 2, from);
                 return ps.executeUpdate();
             } catch (SQLException e) {
-                main.logger().sendError("Failed to close deliveries : " + e.getMessage());
+                main.logger().sendError("Failed to update deliveries : " + e.getMessage());
                 return 0;
             }
         }, main.getDbExecutor());
