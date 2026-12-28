@@ -188,14 +188,52 @@ public class VaultEconomyProvider implements Economy {
 
     @Override public boolean hasAccount(String playerName) { return true; }
     @Override public boolean hasAccount(String playerName, String worldName) { return true; }
-    @Override public double getBalance(String playerName) { return 0; }
-    @Override public double getBalance(String playerName, String world) { return 0; }
-    @Override public boolean has(String playerName, double amount) { return false; }
-    @Override public boolean has(String playerName, String worldName, double amount) { return false; }
-    @Override public EconomyResponse withdrawPlayer(String playerName, double amount) { return NOT_IMPL; }
-    @Override public EconomyResponse withdrawPlayer(String playerName, String worldName, double amount) { return NOT_IMPL; }
-    @Override public EconomyResponse depositPlayer(String playerName, double amount) { return NOT_IMPL; }
-    @Override public EconomyResponse depositPlayer(String playerName, String worldName, double amount) { return NOT_IMPL; }
+    // The name-based methods Vault deprecated, still called by older plugins (F9): the name is
+    // resolved to a player without any lookup at Mojang (online, the server's user cache, XCore's
+    // player cache), then answered like the player-based ones. A name nobody here has gets 0, false
+    // or a failure.
+    @Override public double getBalance(String playerName) {
+        OfflinePlayer player = byName(playerName);
+        return player == null ? 0 : getBalance(player);
+    }
+    @Override public double getBalance(String playerName, String world) { return getBalance(playerName); }
+    @Override public boolean has(String playerName, double amount) {
+        OfflinePlayer player = byName(playerName);
+        return player != null && has(player, amount);
+    }
+    @Override public boolean has(String playerName, String worldName, double amount) { return has(playerName, amount); }
+    @Override public EconomyResponse withdrawPlayer(String playerName, double amount) {
+        OfflinePlayer player = byName(playerName);
+        return player == null ? unknown(playerName) : withdrawPlayer(player, amount);
+    }
+    @Override public EconomyResponse withdrawPlayer(String playerName, String worldName, double amount) { return withdrawPlayer(playerName, amount); }
+    @Override public EconomyResponse depositPlayer(String playerName, double amount) {
+        OfflinePlayer player = byName(playerName);
+        return player == null ? unknown(playerName) : depositPlayer(player, amount);
+    }
+    @Override public EconomyResponse depositPlayer(String playerName, String worldName, double amount) { return depositPlayer(playerName, amount); }
+
+    /** The player who goes by a name here, or {@code null}; never asks Mojang. */
+    private static OfflinePlayer byName(String name) {
+        if (name == null || !name.matches("[A-Za-z0-9_]{1,16}")) return null;
+        org.bukkit.entity.Player online = org.bukkit.Bukkit.getPlayerExact(name);
+        if (online != null) return online;
+        OfflinePlayer cached = org.bukkit.Bukkit.getOfflinePlayerIfCached(name);
+        if (cached != null) return cached;
+        try {
+            java.util.Optional<fr.xyness.XCore.Models.PlayerData> known =
+                    fr.xyness.XCore.API.XCoreApiProvider.get().getPlayer(name);
+            if (known.isPresent()) return org.bukkit.Bukkit.getOfflinePlayer(known.get().getUuid());
+        } catch (Throwable ignored) {
+            // XCore's cache not ready: unknown.
+        }
+        return null;
+    }
+
+    private static EconomyResponse unknown(String name) {
+        return new EconomyResponse(0, 0, ResponseType.FAILURE, "Unknown player: " + name);
+    }
+
     @Override public boolean createPlayerAccount(String playerName) { return true; }
     @Override public boolean createPlayerAccount(String playerName, String worldName) { return true; }
     @Override public EconomyResponse createBank(String name, String player) { return NOT_IMPL; }
