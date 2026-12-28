@@ -47,7 +47,8 @@ public class XCoreLibraryLoader implements PluginLoader {
         Wanted wanted = readConfiguration();
 
         if (wanted.mysql) {
-            resolver.addDependency(new Dependency(new DefaultArtifact("com.mysql:mysql-connector-j:9.1.0"), null));
+            // 9.0.0 to 9.2.0 are hit by CVE-2025-30706 (fixed in 9.3.0). 9.7.0 is the newest 9.x.
+            resolver.addDependency(new Dependency(new DefaultArtifact("com.mysql:mysql-connector-j:9.7.0"), null));
         }
         if (wanted.postgresql) {
             resolver.addDependency(new Dependency(new DefaultArtifact("org.postgresql:postgresql:42.7.4"), null));
