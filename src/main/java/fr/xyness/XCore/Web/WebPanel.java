@@ -1394,6 +1394,7 @@ public class WebPanel {
             org.bukkit.event.HandlerList.unregisterAll(joinListener);
             joinListener = null;
         }
+        guardedServer = null;
         if (server != null) {
             server.stop(2);
             logger.sendInfo("Web dashboard stopped.");
@@ -1464,12 +1465,19 @@ public class WebPanel {
         }
         String basePath = "/api/" + module.getName().toLowerCase();
         java.util.List<String> paths = new java.util.concurrent.CopyOnWriteArrayList<>();
-        RecordingServer routes = new RecordingServer(server, paths);
+        List<String> publicRoutes;
+        try {
+            publicRoutes = module.getPublicRoutes();
+        } catch (Throwable e) {
+            publicRoutes = List.of();
+        }
+        RecordingServer routes = new RecordingServer(server, paths, publicRoutes);
         moduleContexts.put(module, paths);
         modules.add(module);
         module.registerRoutes(routes, basePath);
-        // Every addon has a config.yml, so every module gets the editor without asking for it.
-        routes.createContext(basePath + "/config/raw", ex -> handleAddonConfig(ex, module.getName()));
+        // Every addon has a config.yml, so every module gets the editor without asking for it. Its
+        // handler checks what saving needs, which is not what the module's other changes need.
+        routes.createCoreContext(basePath + "/config/raw", ex -> handleAddonConfig(ex, module.getName()));
         // The module may carry its own dashboard strings; fold them in now that it is known.
         reloadStrings();
         // Its permissions join what a session's reading covers: read again now for whoever is in
@@ -2067,15 +2075,22 @@ public class WebPanel {
      * The server as a module sees it: every call goes to the real one, and the paths of the
      * contexts it creates are written down, so that taking the module away takes its routes too.
      * The JDK server has no way to list its contexts.
+     *
+     * <p>Every context created through it is guarded (M19): CORS, preflight, the request limit and
+     * {@link #authenticate} run before the module's handler, which therefore never sees a request
+     * without a session allowed on that route, even if it forgets to check. The routes the module
+     * names in {@link WebModule#getPublicRoutes()} skip the session check only.</p>
      */
-    private static final class RecordingServer extends HttpServer {
+    private final class RecordingServer extends HttpServer {
 
         private final HttpServer delegate;
         private final List<String> paths;
+        private final List<String> publicRoutes;
 
-        private RecordingServer(HttpServer delegate, List<String> paths) {
+        private RecordingServer(HttpServer delegate, List<String> paths, List<String> publicRoutes) {
             this.delegate = delegate;
             this.paths = paths;
+            this.publicRoutes = publicRoutes == null ? List.of() : List.copyOf(publicRoutes);
         }
 
         @Override
@@ -2092,6 +2107,7 @@ public class WebPanel {
         @Override
         public com.sun.net.httpserver.HttpContext createContext(String path, com.sun.net.httpserver.HttpHandler handler) {
             com.sun.net.httpserver.HttpContext context = delegate.createContext(path, handler);
+            context.getFilters().add(new Guard(publicRoutes));
             paths.add(path);
             return context;
         }
@@ -2099,8 +2115,15 @@ public class WebPanel {
         @Override
         public com.sun.net.httpserver.HttpContext createContext(String path) {
             com.sun.net.httpserver.HttpContext context = delegate.createContext(path);
+            context.getFilters().add(new Guard(publicRoutes));
             paths.add(path);
             return context;
+        }
+
+        /** A route of the core's own, whose handler does all the checks itself: recorded, not guarded. */
+        private void createCoreContext(String path, com.sun.net.httpserver.HttpHandler handler) {
+            delegate.createContext(path, handler);
+            paths.add(path);
         }
 
         @Override
@@ -2117,6 +2140,51 @@ public class WebPanel {
     }
 
     /**
+     * The exchange the guard let through on this thread, while its handler runs: the handler's own
+     * call to {@link #rateLimit} then does not count it twice. A thread-local rather than an
+     * exchange attribute: the JDK keeps those per context, shared by every request.
+     */
+    private final ThreadLocal<HttpExchange> guarded = new ThreadLocal<>();
+
+    /** What runs before every handler of a module's route: see {@link RecordingServer}. */
+    private final class Guard extends com.sun.net.httpserver.Filter {
+
+        private final List<String> publicRoutes;
+
+        private Guard(List<String> publicRoutes) {
+            this.publicRoutes = publicRoutes;
+        }
+
+        @Override
+        public void doFilter(HttpExchange exchange, Chain chain) throws IOException {
+            addCorsHeaders(exchange);
+            if (handlePreflight(exchange)) return;
+            if (!rateLimit(exchange)) return;
+            String path = exchange.getRequestURI().getPath();
+            if (!isPublic(path) && !authenticate(exchange)) return;
+            guarded.set(exchange);
+            try {
+                chain.doFilter(exchange);
+            } finally {
+                guarded.remove();
+            }
+        }
+
+        private boolean isPublic(String path) {
+            if (path == null) return false;
+            for (String route : publicRoutes) {
+                if (route.endsWith("/*") ? path.startsWith(route.substring(0, route.length() - 1)) : path.equals(route)) return true;
+            }
+            return false;
+        }
+
+        @Override
+        public String description() {
+            return "XCore session and permission check";
+        }
+    }
+
+    /**
      * Returns an unmodifiable view of the registered web modules.
      *
      * @return The list of registered {@link WebModule} instances.
@@ -2125,16 +2193,30 @@ public class WebPanel {
         return Collections.unmodifiableList(modules);
     }
 
+    /** The server as {@link #getServer()} hands it out: every context created through it is guarded. */
+    private volatile HttpServer guardedServer;
+
     /**
-     * Returns the underlying HTTP server instance.
+     * Returns the HTTP server, for a module that needs a top-level context of its own.
      * <p>
-     * Useful for modules that need to register additional top-level contexts.
+     * Every context created through it is guarded like a module's routes: a request reaches its
+     * handler only with a live session. The raw server is no longer handed out (M19).
      * </p>
      *
      * @return The HTTP server, or {@code null} if not started.
+     * @deprecated Create routes in {@link WebModule#registerRoutes}, where they are taken down with
+     *             the module. Contexts created here stay until the panel stops.
      */
+    @Deprecated
     public HttpServer getServer() {
-        return server;
+        HttpServer raw = server;
+        if (raw == null) return null;
+        HttpServer guarded = guardedServer;
+        if (guarded == null) {
+            guarded = new RecordingServer(raw, new java.util.concurrent.CopyOnWriteArrayList<>(), List.of());
+            guardedServer = guarded;
+        }
+        return guarded;
     }
 
     // **************************************************************************
@@ -3548,6 +3630,8 @@ public class WebPanel {
      */
     public boolean rateLimit(HttpExchange exchange) throws IOException {
         if (fromBridge(exchange)) return true;
+        // Counted once per request: the guard in front of a module's routes and its handler both call this.
+        if (guarded.get() == exchange) return true;
         String ip = rateKey(exchange);
         if (!allow(requestHits, ip, REQUEST_LIMIT)) {
             sendJson(exchange, 429, "{\"error\":\"Rate limit exceeded\"}");

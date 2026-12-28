@@ -75,4 +75,19 @@ public interface WebModule {
     default List<String> getConfigSavePermission() {
         return List.of();
     }
+
+    /**
+     * Routes of the module that answer without a session: each path exactly, or every path under
+     * it when it ends with {@code /*}. The panel checks a session, and the module's permissions,
+     * before any other route of the module reaches its handler, whatever the handler does; a route
+     * meant for anyone has to be named here.
+     *
+     * <p>Read when the module is registered. CORS, preflight and the request limit still apply.</p>
+     *
+     * @return The public routes, full paths ({@code /api/<module>/...}); none by default.
+     * @since 2.3.4
+     */
+    default List<String> getPublicRoutes() {
+        return List.of();
+    }
 }
