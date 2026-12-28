@@ -89,7 +89,8 @@ public class CoinsManager {
     private final XCore plugin;
     /** Built aside and put in place in one write by {@link #loadCurrencies()}, never changed after. */
     private volatile Map<String, Currency> currencies = new LinkedHashMap<>();
-    private final Map<String, Double> exchangeRates = new HashMap<>();
+    /** Replaced in one write by {@link #loadExchangeRates()}: other threads read it during a reload. */
+    private volatile Map<String, Double> exchangeRates = Map.of();
     private final Object[] locks = new Object[LOCK_STRIPES];
 
     /**
@@ -234,14 +235,35 @@ public class CoinsManager {
      * Loads exchange rates from the config {@code economy.exchange} section.
      */
     private void loadExchangeRates() {
-        exchangeRates.clear();
         exchangeEnabled = plugin.getConfig().getBoolean("economy.exchange.enabled", false);
 
+        Map<String, Double> loaded = new HashMap<>();
         ConfigurationSection rates = plugin.getConfig().getConfigurationSection("economy.exchange.rates");
-        if (rates == null) return;
+        if (rates != null) {
+            for (String key : rates.getKeys(false)) {
+                loaded.put(key, rates.getDouble(key));
+            }
+        }
+        exchangeRates = Map.copyOf(loaded);
+    }
 
-        for (String key : rates.getKeys(false)) {
-            exchangeRates.put(key, rates.getDouble(key));
+    /**
+     * Makes sure every currency has its balance column in the {@code players} table, and that the
+     * write buffer writes it straight through. Runs DDL: call it off the server thread, or at start.
+     *
+     * <p>It used to run only at start, so a currency added (or {@code per-server-balances} switched)
+     * followed by a reload failed every operation on it with "no such column" until a restart.</p>
+     */
+    public void ensureColumns() {
+        for (Currency currency : currencies.values()) {
+            String col = col(currency.getId());
+            // Written straight through rather than buffered: balance operations also run their own
+            // arithmetic in the database, and a delayed write would land on top of one of those.
+            fr.xyness.XCore.API.XCoreApiProvider.get().columnBuilder()
+                    .addColumn(col, fr.xyness.XCore.API.ColumnType.DOUBLE)
+                    .defaultValue(currency.getStartingBalance()).notNull()
+                    .apply();
+            plugin.playerDAO().writeBuffer().writeThrough(col);
         }
     }
 
@@ -1496,13 +1518,21 @@ public class CoinsManager {
         loadCurrencies();
         loadExchangeRates();
 
-        // The currencies, or the columns behind them, may not be the same any more: what was seen
-        // of them goes, and the connected players' balances are read again.
-        remembered.invalidateAll();
-        online.forEach((playerId, wallet) -> {
-            wallet.clear();
-            readBalances(playerId);
-        });
+        // A new currency or suffix needs its column before anything reads it: created on the
+        // database pool, then what was seen of the balances goes and the connected players'
+        // balances are read again.
+        CompletableFuture.runAsync(this::ensureColumns, plugin.getDbExecutor())
+                .exceptionally(error -> {
+                    logger().sendError("Could not create the balance columns after a reload: " + error.getMessage());
+                    return null;
+                })
+                .thenRun(() -> {
+                    remembered.invalidateAll();
+                    online.forEach((playerId, wallet) -> {
+                        wallet.clear();
+                        readBalances(playerId);
+                    });
+                });
     }
 
     // *************************

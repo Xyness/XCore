@@ -722,16 +722,8 @@ public class XCore extends JavaPlugin {
             try {
                 coinsManager = new CoinsManager(this);
 
-                // Register columns for currencies. They are written straight through rather than
-                // buffered: balance operations also run their own arithmetic in the database, and a
-                // delayed write would land on top of one of those.
-                for (var currency : coinsManager.getCurrencies()) {
-                    String col = coinsManager.col(currency.getId());
-                    XCoreApiProvider.get().columnBuilder()
-                        .addColumn(col, ColumnType.DOUBLE).defaultValue(currency.getStartingBalance()).notNull()
-                        .apply();
-                    playerDAO.writeBuffer().writeThrough(col);
-                }
+                // Register columns for currencies (again at each reload, see ensureColumns).
+                coinsManager.ensureColumns();
 
                 // Vault provider (optional)
                 if (vaultPresent) {
