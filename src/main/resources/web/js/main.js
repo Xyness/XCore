@@ -35,7 +35,8 @@ let firstRender = true;
 
 /** Reads the fragment into a route. Unknown fragments open the overview. */
 function parseRoute() {
-  const hash = window.location.hash.replace(/^#\/?/, "");
+  // A list's state may follow the route after "?": it is the list's, not part of the route.
+  const hash = window.location.hash.replace(/^#\/?/, "").split("?")[0];
   const parts = hash.split("/").map((part) => {
     try {
       return decodeURIComponent(part);

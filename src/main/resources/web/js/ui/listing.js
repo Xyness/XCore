@@ -18,7 +18,7 @@ import { dataTable, skeletonRows, emptyState, errorState, pager } from "./table.
  * @param {{param: string, placeholder: string, options?: Array<{value: string, label: string}>, load?: () => Promise<Array>}} filter
  * @param {(param: string, value: string) => void} onChange
  */
-export function filterSelect(filter, onChange) {
+export function filterSelect(filter, onChange, initial = "") {
   const choice = (option) => h("option", { value: option.value, text: option.label });
   const select = h(
     "select",
@@ -27,6 +27,10 @@ export function filterSelect(filter, onChange) {
     (filter.options || []).map(choice)
   );
   select.addEventListener("change", () => onChange(filter.param, select.value));
+  // A choice remembered in the address: set now if it is there, or once the server's choices arrive.
+  let wanted = initial || "";
+  if (wanted) select.value = wanted;
+  if (select.value === wanted) wanted = "";
   let asked = false;
   const fill = () => {
     if (asked || !filter.load) return;
@@ -35,7 +39,8 @@ export function filterSelect(filter, onChange) {
       (options) => {
         const held = select.value;
         select.append(...options.map(choice));
-        select.value = held;
+        select.value = held || wanted;
+        wanted = "";
       },
       () => {
         asked = false;
@@ -57,9 +62,12 @@ export function filterSelect(filter, onChange) {
  * @param {string} options.error      What to say when loading failed.
  * @param {string} [options.caption]  Accessible name of the table.
  * @param {string} [options.emptyIcon]
+ * @param {boolean} [options.urlState] Keep search, filters and page in the address.
  */
 export function listing(options) {
-  const state = { page: 1, search: "", filters: {} };
+  // With urlState, the search, the filters and the page live in the address too (#/route?search=…),
+  // so a reload or the back button from a player's profile finds the list as it was left.
+  const state = options.urlState ? stateFromUrl() : { page: 1, search: "", filters: {} };
   const lenses = [];
   const selects = [];
   let ticket = 0;
@@ -76,6 +84,7 @@ export function listing(options) {
     if (options.search) {
       input = h("input", {
         class: "input",
+        value: state.search,
         type: "search",
         placeholder: options.search,
         "aria-label": options.search,
@@ -85,7 +94,7 @@ export function listing(options) {
       });
       const clear = h(
         "button",
-        { class: "search-clear", type: "button", "aria-label": t("clear-search"), hidden: true },
+        { class: "search-clear", type: "button", "aria-label": t("clear-search"), hidden: !state.search },
         icon("x")
       );
       const typed = debounce(() => apply(), 350);
@@ -114,11 +123,15 @@ export function listing(options) {
       parts.push(h("label", { class: "search" }, icon("search"), input, clear));
     }
     for (const filter of options.filters || []) {
-      const select = filterSelect(filter, (param, value) => {
-        state.filters[param] = value;
-        state.page = 1;
-        load();
-      });
+      const select = filterSelect(
+        filter,
+        (param, value) => {
+          state.filters[param] = value;
+          state.page = 1;
+          load();
+        },
+        state.filters[filter.param] || ""
+      );
       selects.push(select);
       parts.push(select.el);
     }
@@ -137,6 +150,7 @@ export function listing(options) {
 
   async function load(retried = false) {
     const mine = ++ticket;
+    if (options.urlState) stateToUrl(state);
     // The choices of a filter the server fills in are asked for with the first rows.
     selects.forEach((select) => select.fill());
     results.setAttribute("aria-busy", "true");
@@ -204,6 +218,33 @@ export function listing(options) {
     focusSearch: () => input && input.focus(),
     destroy: () => lenses.forEach((undo) => undo()),
   };
+}
+
+/** The list's state written in the address after the route: {page, search, filters}. */
+function stateFromUrl() {
+  const state = { page: 1, search: "", filters: {} };
+  const hash = window.location.hash;
+  const at = hash.indexOf("?");
+  if (at < 0) return state;
+  const params = new URLSearchParams(hash.slice(at + 1));
+  for (const [key, value] of params) {
+    if (key === "search") state.search = value;
+    else if (key === "page") state.page = Math.max(1, Number.parseInt(value, 10) || 1);
+    else if (key.startsWith("f.") && key.length > 2) state.filters[key.slice(2)] = value;
+  }
+  return state;
+}
+
+/** Writes the list's state into the address, in place: no new history entry, no route change. */
+function stateToUrl(state) {
+  const route = window.location.hash.split("?")[0] || "#/";
+  const params = new URLSearchParams();
+  if (state.search) params.set("search", state.search);
+  for (const key in state.filters) if (state.filters[key]) params.set(`f.${key}`, state.filters[key]);
+  if (state.page > 1) params.set("page", String(state.page));
+  const query = params.toString();
+  const next = route + (query ? `?${query}` : "");
+  if (next !== window.location.hash) history.replaceState(history.state, "", window.location.pathname + window.location.search + next);
 }
 
 /**

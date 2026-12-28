@@ -732,6 +732,8 @@ function tablePage(mod, page) {
   }
 
   const list = listing({
+    // Not inside Prism's frame, whose address is Prism's.
+    urlState: !window.prism,
     search: spec.searchKey ? t(spec.searchKey) : spec.filters && spec.filters.length ? t("search") : null,
     filters: filtersOf(spec),
     pageSize: spec.pageSize || 0,

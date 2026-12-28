@@ -436,6 +436,20 @@ export function homePage() {
     title: t("overview"),
     mounted() {
       motion.start();
+      // Seen once, the opening scene is not played again: later visits open on the overview, the
+      // scene still above it (F26).
+      if (sceneSeen()) {
+        requestAnimationFrame(() => overview.scrollIntoView({ behavior: "instant", block: "start" }));
+      } else if ("IntersectionObserver" in window) {
+        const watcher = new IntersectionObserver((entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            rememberScene();
+            watcher.disconnect();
+          }
+        });
+        watcher.observe(overview);
+        cleanups.push(() => watcher.disconnect());
+      }
       cleanups.push(onMetrics(fill));
       cleanups.push(wantEvery(5000));
       if (!players) return;
@@ -454,6 +468,25 @@ export function homePage() {
 // ---------------------------------------------------------------------------
 // The scene's motion
 // ---------------------------------------------------------------------------
+
+const SCENE_KEY = "xcore_scene_seen";
+
+/** Whether this browser has already reached the overview once. */
+function sceneSeen() {
+  try {
+    return localStorage.getItem(SCENE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function rememberScene() {
+  try {
+    localStorage.setItem(SCENE_KEY, "1");
+  } catch {
+    // Not remembered: the scene plays again next time.
+  }
+}
 
 function sceneMotion({ scene, pin, hero, beats, rail, stops, overview }) {
   const pinned = window.matchMedia(PINNED_QUERY);

@@ -32,6 +32,7 @@ function pageHead({ eyebrow, title, sub, actions }) {
 export function playersPage() {
   const sub = h("p", { class: "page-sub" });
   const list = listing({
+    urlState: true,
     search: t("search-players"),
     pageSize: PAGE_SIZE,
     empty: t("no-players-found"),

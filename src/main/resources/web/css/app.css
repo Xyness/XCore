@@ -1891,6 +1891,28 @@ a.who:hover > .who-name {
   width: 100%;
 }
 
+/* The token field, with its show/hide button inside, on the right. */
+.token-input {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.token-input .input {
+  width: 100%;
+  padding-right: 2.75rem;
+}
+
+.login form .token-input .btn {
+  position: absolute;
+  right: 0.25rem;
+  width: auto;
+}
+
+.token-input .btn[aria-pressed="true"] {
+  color: var(--accent);
+}
+
 .form-error {
   display: flex;
   align-items: flex-start;

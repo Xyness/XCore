@@ -24,12 +24,27 @@ export function renderLogin(root, { message = "", keep = false, onSuccess }) {
     class: "input",
     id: "token",
     name: "token",
-    type: "text",
+    // Hidden like a password: the token opens the dashboard to whoever reads it over a shoulder.
+    type: "password",
     autocomplete: "off",
     autocapitalize: "off",
     spellcheck: false,
     placeholder: t("paste-your-token-here"),
   });
+  // Shows the token typed or pasted, to check it, and hides it again.
+  const reveal = h("button", {
+    class: "btn btn-sm btn-icon btn-quiet",
+    type: "button",
+    "aria-label": t("show-token"),
+    title: t("show-token"),
+    "aria-pressed": "false",
+    onclick: () => {
+      const shown = input.type === "text";
+      input.type = shown ? "password" : "text";
+      reveal.setAttribute("aria-pressed", String(!shown));
+      input.focus();
+    },
+  }, icon("eye"));
   const submit = h("button", { class: "btn glass-brass", type: "submit" }, h("span", { text: t("connect") }), icon("arrow-right"));
 
   const showError = (text) => {
@@ -41,7 +56,12 @@ export function renderLogin(root, { message = "", keep = false, onSuccess }) {
   const form = h(
     "form",
     { novalidate: true },
-    h("div", { class: "field" }, h("label", { class: "field-label", for: "token", text: t("api-token") }), input),
+    h(
+      "div",
+      { class: "field" },
+      h("label", { class: "field-label", for: "token", text: t("api-token") }),
+      h("div", { class: "token-input" }, input, reveal)
+    ),
     error,
     submit
   );
