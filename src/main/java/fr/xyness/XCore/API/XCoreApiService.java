@@ -98,7 +98,7 @@ public class XCoreApiService implements XCoreApi {
 		// Optimistic cache update
 		dataOpt.ifPresent(data -> {
 			data.setTargetData(column, value);
-			main.playerCache().addOrUpdateToCache(data);
+			main.playerCache().updateAfterWrite(data);
 		});
 
 		// Persist to DB, rollback cache on failure
@@ -107,7 +107,7 @@ public class XCoreApiService implements XCoreApi {
 				main.logger().sendWarning("DB update failed for " + column + ", rolling back cache : " + ex.getMessage());
 				dataOpt.ifPresent(data -> {
 					if (oldValue != null) data.setTargetData(column, oldValue);
-					main.playerCache().addOrUpdateToCache(data);
+					main.playerCache().updateAfterWrite(data);
 				});
 				throw ex instanceof RuntimeException re ? re : new RuntimeException(ex);
 			});
@@ -124,7 +124,7 @@ public class XCoreApiService implements XCoreApi {
 				previous.put(column, data.getTargetData(column));
 				data.setTargetData(column, value);
 			});
-			main.playerCache().addOrUpdateToCache(data);
+			main.playerCache().updateAfterWrite(data);
 		});
 
 		return main.playerDAO().updateColumnsAsync(playerId.toString(), values)
@@ -132,7 +132,7 @@ public class XCoreApiService implements XCoreApi {
 				main.logger().sendWarning("DB update failed for " + values.keySet() + ", rolling back cache : " + ex.getMessage());
 				dataOpt.ifPresent(data -> {
 					previous.forEach(data::setTargetData);
-					main.playerCache().addOrUpdateToCache(data);
+					main.playerCache().updateAfterWrite(data);
 				});
 				throw ex instanceof RuntimeException re ? re : new RuntimeException(ex);
 			});

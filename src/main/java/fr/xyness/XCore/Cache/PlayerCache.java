@@ -107,6 +107,19 @@ public class PlayerCache<P> {
     private final LoadingCache<String, String> skinCache;
     private final LoadingCache<UUID, PlayerTempData> playersTempCache;
 
+    /**
+     * Players another server has just written, with the time (nanoTime) until which their next load
+     * by UUID skips Redis and reads the database.
+     *
+     * <p>The writer drops the Redis copy before it tells the others, but a server that read the row
+     * from the database a moment earlier can still be writing that older copy back to Redis. For a
+     * few seconds after a notice, the database is the only answer trusted.</p>
+     */
+    private final ConcurrentHashMap<UUID, Long> skipRedisUntil = new ConcurrentHashMap<>();
+
+    /** How long a notice from another server keeps loads of that player off Redis. */
+    private static final long SKIP_REDIS_NANOS = TimeUnit.SECONDS.toNanos(5);
+
     /** Temporary data of the players who are connected: held here, it does not expire. */
     private final java.util.concurrent.ConcurrentHashMap<UUID, PlayerTempData> connectedTempData =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -216,6 +229,7 @@ public class PlayerCache<P> {
                 .buildAsync(new AsyncCacheLoader<UUID, Optional<P>>() {
                     @Override
                     public CompletableFuture<? extends Optional<P>> asyncLoad(UUID key, Executor exec) {
+                        if (redisSkipped(key)) return readThrough(() -> findByUuidAsync.apply(key.toString()));
                         return loadOne(() -> getPlayerFromRedis(REDIS_PREFIX_UUID + key),
                                 () -> findByUuidAsync.apply(key.toString()), exec);
                     }
@@ -362,6 +376,51 @@ public class PlayerCache<P> {
                 jedis.del(REDIS_PREFIX_UUID + uuid);
             } catch (Exception e) { logError.log("Redis delete error : " + e.getMessage()); }
         });
+    }
+
+    /**
+     * Drops several players' rows from L2 in one round trip, on the calling thread.
+     *
+     * <p>Called right before the notice that tells the other servers these rows changed, so that
+     * the notice never reaches a server before the old copy is gone from Redis.</p>
+     *
+     * @param uuids The players, by server UUID.
+     */
+    public void evictFromRedisNow(java.util.Collection<UUID> uuids) {
+        if (jedisPool == null || uuids == null || uuids.isEmpty()) return;
+        String[] keys = new String[uuids.size()];
+        int i = 0;
+        for (UUID uuid : uuids) keys[i++] = REDIS_PREFIX_UUID + uuid;
+        try (Jedis jedis = jedisPool.getResource()) {
+            jedis.del(keys);
+        } catch (Exception e) { logError.log("Redis delete error : " + e.getMessage()); }
+    }
+
+    /**
+     * Another server says this player's row changed: the next load by UUID reads the database,
+     * not Redis, for a few seconds.
+     *
+     * @param uuid The player.
+     */
+    public void skipRedisFor(UUID uuid) {
+        if (jedisPool == null || uuid == null) return;
+        long until = System.nanoTime() + SKIP_REDIS_NANOS;
+        skipRedisUntil.put(uuid, until);
+        if (skipRedisUntil.size() > 10_000) {
+            long now = System.nanoTime();
+            skipRedisUntil.values().removeIf(t -> t - now < 0);
+        }
+    }
+
+    /** Whether a load of this player must skip Redis (see {@link #skipRedisFor(UUID)}). */
+    private boolean redisSkipped(UUID uuid) {
+        Long until = skipRedisUntil.get(uuid);
+        if (until == null) return false;
+        if (until - System.nanoTime() < 0) {
+            skipRedisUntil.remove(uuid, until);
+            return false;
+        }
+        return true;
     }
 
     private void removeNameFromRedis(String name) {
@@ -546,6 +605,27 @@ public class PlayerCache<P> {
     }
 
     /**
+     * A column of this player's row was just changed on this server: L1 takes the new value at once,
+     * and L2 drops its copy.
+     *
+     * <p>L2 used to receive the whole row instead. Two servers changing two different columns of the
+     * same player then overwrote each other's change in Redis (the last one to write won the whole
+     * row), and every other server reloaded the loser's view from there for up to an hour. Now
+     * nothing but a row read from the database goes into Redis; the write itself reaches the
+     * database through the write buffer, which drops the Redis copy again right before the other
+     * servers are told (see {@link #evictFromRedisNow(java.util.Collection)}).</p>
+     *
+     * @param playerData The player data, already holding the new value.
+     */
+    public void updateAfterWrite(P playerData) {
+        Optional<P> opt = Optional.of(playerData);
+        UUID uuid = uuidExtractor.apply(playerData);
+        uuidToPlayers.synchronous().asMap().put(uuid, opt);
+        nameToPlayers.synchronous().put(nameExtractor.apply(playerData).toLowerCase(), opt);
+        evictFromRedis(uuid);
+    }
+
+    /**
      * Removes a player from L1 and L2.
      *
      * @param playerData The player data to remove.
@@ -594,12 +674,14 @@ public class PlayerCache<P> {
     /**
      * Drops the local copy of a player, by UUID alone.
      *
-     * <p>Called when another server says the row changed. Redis is left alone: it holds the new
-     * value and the next read picks it up.</p>
+     * <p>Called when another server says the row changed. That server dropped the Redis copy before
+     * it said so, and for a few seconds the next load of this player reads the database directly
+     * (see {@link #skipRedisFor(UUID)}).</p>
      *
      * @param uuid The player's server UUID.
      */
     public void invalidateByUuid(UUID uuid) {
+        skipRedisFor(uuid);
         Optional<P> current = uuidToPlayers.synchronous().getIfPresent(uuid);
         uuidToPlayers.synchronous().invalidate(uuid);
         if (current != null && current.isPresent()) {

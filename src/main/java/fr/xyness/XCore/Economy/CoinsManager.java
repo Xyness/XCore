@@ -862,7 +862,7 @@ public class CoinsManager {
         Optional<PlayerData> opt = api().getPlayer(playerId);
         if (opt.isPresent()) {
             opt.get().setTargetData(col(currencyId), value);
-            plugin.playerCache().addOrUpdateToCache(opt.get());
+            plugin.playerCache().updateAfterWrite(opt.get());
         } else {
             // Nobody here holds the row, so L2 keeps the one from before this change: the next server to load the
             // player would read the old balance from it, and write it back with its next save.

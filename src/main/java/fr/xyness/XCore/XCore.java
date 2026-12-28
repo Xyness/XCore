@@ -1334,7 +1334,11 @@ public class XCore extends JavaPlugin {
             if (trimmed.isEmpty()) continue;
             try {
                 UUID uuid = UUID.fromString(trimmed);
+                boolean held = playerCache.getPlayerSync(uuid).isPresent();
                 playerCache.invalidateByUuid(uuid);
+                // getPlayer(uuid) only reads L1: a connected player whose copy was just dropped would
+                // look like a player with no data until something loaded them again.
+                if (held && Bukkit.getPlayer(uuid) != null) playerCache.getPlayer(uuid);
                 // Balances live outside the row too, in what the economy last saw of them.
                 if (coinsManager != null) coinsManager.stale(uuid);
             } catch (IllegalArgumentException ignored) {
@@ -1372,6 +1376,15 @@ public class XCore extends JavaPlugin {
         }
         java.util.List<String> batch = new java.util.ArrayList<>(pendingInvalidations);
         pendingInvalidations.removeAll(batch);
+        // The Redis copies go first: a server that gets the notice and reloads must not find the
+        // row as it was before the write (it would read it back from there for up to an hour).
+        if (playerCache != null) {
+            java.util.List<UUID> ids = new java.util.ArrayList<>(batch.size());
+            for (String raw : batch) {
+                try { ids.add(UUID.fromString(raw)); } catch (IllegalArgumentException ignored) { }
+            }
+            playerCache.evictFromRedisNow(ids);
+        }
         syncManager.publish(SYNC_CHANNEL, new fr.xyness.XCore.Sync.SyncMessage(
                 "PLAYER_UPDATE", String.join(",", batch)));
     }

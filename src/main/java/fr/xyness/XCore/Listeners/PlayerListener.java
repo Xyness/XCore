@@ -794,7 +794,7 @@ public class PlayerListener implements Listener {
         core.playerCache().getPlayerSync(uuid).ifPresent(data -> {
             Long current = data.getTargetData("playtime", Long.class);
             data.setTargetData("playtime", (current == null ? 0L : current) + seconds);
-            core.playerCache().addOrUpdateToCache(data);
+            core.playerCache().updateAfterWrite(data);
         });
     }
 }
