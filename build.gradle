@@ -32,8 +32,15 @@ dependencies {
     compileOnly 'redis.clients:jedis:5.2.0'
     compileOnly 'com.google.code.gson:gson:2.10.1'
 
-    // Tests of what does not need a server: the configuration merge and the YAML checks.
+    // Tests of what does not need a server: the configuration merge, the YAML checks, the cache,
+    // the sync messages, the schema migrator and the economy schedule.
     testImplementation 'io.papermc.paper:paper-api:1.21.1-R0.1-SNAPSHOT'
+    // The libraries XCore downloads at startup, and SQLite (shipped by the server), for the tests of
+    // the cache, the sync and the database code. Test only: nothing of this goes in the jar.
+    testImplementation 'com.github.ben-manes.caffeine:caffeine:3.1.8'
+    testImplementation 'redis.clients:jedis:5.2.0'
+    testImplementation 'com.google.code.gson:gson:2.10.1'
+    testImplementation 'org.xerial:sqlite-jdbc:3.49.1.0'
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'

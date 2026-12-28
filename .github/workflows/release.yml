@@ -20,7 +20,7 @@ jobs:
           java-version: '21'
 
       - name: Build
-        run: chmod +x gradlew && ./gradlew clean shadowJar
+        run: chmod +x gradlew && ./gradlew clean test shadowJar
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
