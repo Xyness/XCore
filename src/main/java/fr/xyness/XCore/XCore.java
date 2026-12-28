@@ -295,6 +295,31 @@ public class XCore extends JavaPlugin {
      * Whether the server is Prism, with its dashboard's API. Checked here, by name: the bridge's class
      * names that API, and must never load on another server.
      */
+    /**
+     * Drops {@code idx_players_uuid}, which earlier versions created beside the UNIQUE constraint on
+     * the same column: every write to {@code players} kept two identical indexes up to date (F4).
+     * Left alone when the engine refuses (a foreign key of another plugin relying on it).
+     */
+    private void dropDuplicateUuidIndex(Connection connection) {
+        try (Statement stmt = connection.createStatement()) {
+            if (databaseType == DatabaseType.MYSQL) {
+                boolean present;
+                try (java.sql.PreparedStatement ps = connection.prepareStatement("SELECT 1 FROM information_schema.statistics"
+                        + " WHERE table_schema = DATABASE() AND table_name = 'players' AND index_name = 'idx_players_uuid'");
+                     java.sql.ResultSet rs = ps.executeQuery()) {
+                    present = rs.next();
+                }
+                if (!present) return;
+                stmt.executeUpdate("DROP INDEX idx_players_uuid ON players");
+            } else {
+                stmt.executeUpdate("DROP INDEX IF EXISTS idx_players_uuid");
+            }
+            logger.sendDebug("Dropped idx_players_uuid, a copy of the UNIQUE index on server_uuid.");
+        } catch (SQLException e) {
+            logger.sendDebug("idx_players_uuid kept: " + e.getMessage());
+        }
+    }
+
     /** Whether a database host is this machine. */
     private static boolean isLoopback(String host) {
         if (host == null) return true;
@@ -481,7 +506,7 @@ public class XCore extends JavaPlugin {
                             id INT PRIMARY KEY AUTO_INCREMENT, server_uuid CHAR(36) NOT NULL UNIQUE,
                             mojang_uuid CHAR(36) NOT NULL, player_name VARCHAR(16) NOT NULL,
                             head_textures TEXT NOT NULL, created_at VARCHAR(19) NOT NULL,
-                            INDEX idx_players_uuid (server_uuid), INDEX idx_players_name (player_name)
+                            INDEX idx_players_name (player_name)
                         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
                     """);
                     case POSTGRESQL -> {
@@ -492,7 +517,6 @@ public class XCore extends JavaPlugin {
                                 head_textures TEXT NOT NULL, created_at VARCHAR(19) NOT NULL
                             );
                         """);
-                        stmt.executeUpdate("CREATE INDEX IF NOT EXISTS idx_players_uuid ON players (server_uuid);");
                         stmt.executeUpdate("CREATE INDEX IF NOT EXISTS idx_players_name ON players (player_name);");
                         // Case-insensitive lookups go through lower(player_name) on this engine, and
                         // only a functional index can serve them.
@@ -507,7 +531,6 @@ public class XCore extends JavaPlugin {
                                 head_textures TEXT NOT NULL, created_at TEXT NOT NULL
                             );
                         """);
-                        stmt.addBatch("CREATE INDEX IF NOT EXISTS idx_players_uuid ON players (server_uuid);");
                         stmt.addBatch("CREATE INDEX IF NOT EXISTS idx_players_name ON players (player_name);");
                         // Name lookups compare with COLLATE NOCASE; the index has to carry the same
                         // collation or it simply is not used.
@@ -515,6 +538,7 @@ public class XCore extends JavaPlugin {
                         stmt.executeBatch();
                     }
                 }
+                dropDuplicateUuidIndex(connection);
             }
         } catch (SQLException e) {
             logger.sendError("Failed to initialize database : " + e.getMessage());

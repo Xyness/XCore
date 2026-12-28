@@ -269,6 +269,21 @@ public class CoinsManager {
                     .apply();
             plugin.playerDAO().writeBuffer().writeThrough(col);
         }
+        // Rankings (/eco top, balance leaderboards) sort on these columns: an index each (F4).
+        try (Connection conn = api().getDataSource().getConnection()) {
+            for (Currency currency : currencies.values()) {
+                String col = col(currency.getId());
+                String index = "idx_players_bal_" + col;
+                if (index.length() > 60) index = index.substring(0, 60);
+                try {
+                    fr.xyness.XCore.Database.SqlUtils.createIndexIfNotExists(conn, api().getDatabaseType(), index, "players", col);
+                } catch (SQLException e) {
+                    logger().sendDebug("Could not index the balance column " + col + ": " + e.getMessage());
+                }
+            }
+        } catch (SQLException e) {
+            logger().sendDebug("Could not index the balance columns: " + e.getMessage());
+        }
     }
 
     /**
@@ -322,13 +337,9 @@ public class CoinsManager {
     private String resolveUuid(String playerName) {
         Optional<PlayerData> cached = api().getPlayer(playerName);
         if (cached.isPresent()) return cached.get().getUuid().toString();
-        try (Connection conn = api().getDataSource().getConnection();
-             PreparedStatement ps = conn.prepareStatement(
-                 "SELECT server_uuid FROM players WHERE LOWER(player_name) = LOWER(?)")) {
-            ps.setString(1, playerName);
-            try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? rs.getString(1) : null;
-            }
+        // The DAO's lookup, which each engine's name index serves (F4).
+        try (Connection conn = api().getDataSource().getConnection()) {
+            return plugin.playerDAO().findServerUuidByName(conn, playerName);
         } catch (SQLException e) {
             return null;
         }

@@ -162,6 +162,23 @@ public class PlayerDAO extends AbstractDAO {
     }
 
 	/**
+	 * The server UUID of the player with this name, case ignored, through the same indexed lookup as
+	 * {@link #findByNameAsync}: {@code LOWER(player_name) = LOWER(?)} reads every row on MySQL and
+	 * SQLite. Runs on the caller's thread with its connection.
+	 *
+	 * @return The UUID, or {@code null} when nobody has that name.
+	 */
+    public String findServerUuidByName(Connection c, String name) throws SQLException {
+        String sql = "SELECT server_uuid FROM players" + selectByName.substring(selectByName.indexOf(" WHERE "));
+        try (PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setString(1, selectByNameLowercased ? name.toLowerCase() : name);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        }
+    }
+
+	/**
 	 * Finds a player by their name asynchronously (case-insensitive).
 	 *
 	 * @param name The player name to search for.
