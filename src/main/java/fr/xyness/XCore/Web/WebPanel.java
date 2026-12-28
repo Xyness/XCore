@@ -499,8 +499,26 @@ public class WebPanel {
 
         sessions.put(hash(plain), new Session(playerName, playerId.toString(), expiresAt, locale, access, now));
         pruneSessions();
-        saveSessions();
+        capSessions(playerId.toString());
+        // Written off this thread: it is the player's, the server's own on Paper (F23).
+        saveSessionsSoon();
         return plain;
+    }
+
+    /** The most sessions one player keeps open; past it, their oldest closes. */
+    public static final int MAX_SESSIONS_PER_PLAYER = 5;
+
+    /** Closes a player's oldest sessions past {@link #MAX_SESSIONS_PER_PLAYER}. */
+    private void capSessions(String ownerId) {
+        List<java.util.Map.Entry<String, Session>> owned = new ArrayList<>();
+        for (var entry : sessions.entrySet()) {
+            if (ownerId.equals(entry.getValue().ownerId())) owned.add(entry);
+        }
+        if (owned.size() <= MAX_SESSIONS_PER_PLAYER) return;
+        owned.sort(java.util.Comparator.comparingLong(entry -> entry.getValue().expiresAt()));
+        for (int i = 0; i < owned.size() - MAX_SESSIONS_PER_PLAYER; i++) {
+            sessions.remove(owned.get(i).getKey(), owned.get(i).getValue());
+        }
     }
 
     /** How long the code of a login link may wait to be used: five minutes. */
@@ -549,7 +567,8 @@ public class WebPanel {
         random.nextBytes(raw);
         String code = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
         long now = System.currentTimeMillis();
-        pendingLinks.values().removeIf(link -> link.expiresAt() < now);
+        // Expired codes go, and so does an earlier unused code of the same player: one live link each.
+        pendingLinks.values().removeIf(link -> link.expiresAt() < now || link.ownerId().equals(playerId));
         pendingLinks.put(hash(code), new PendingLink(playerId, playerName, locale, access, now, now + LINK_CODE_MILLIS));
         return code;
     }
@@ -589,6 +608,7 @@ public class WebPanel {
         sessions.put(hash(plain), new Session(link.owner(), link.ownerId().toString(),
                 now + sessionHours * 3_600_000L, link.locale(), link.access(), link.readAt()));
         pruneSessions();
+        capSessions(link.ownerId().toString());
         saveSessionsSoon();
         JsonObject out = new JsonObject();
         out.addProperty("token", plain);
@@ -782,7 +802,7 @@ public class WebPanel {
             if (match) removed.incrementAndGet();
             return match;
         });
-        if (removed.get() > 0) saveSessions();
+        if (removed.get() > 0) saveSessionsSoon();
         return removed.get();
     }
 
@@ -807,7 +827,7 @@ public class WebPanel {
             if (match) removed.incrementAndGet();
             return match;
         });
-        if (removed.get() > 0) saveSessions();
+        if (removed.get() > 0) saveSessionsSoon();
         return removed.get();
     }
 
@@ -1444,6 +1464,8 @@ public class WebPanel {
             joinListener = null;
         }
         guardedServer = null;
+        // A write still waiting would be dropped with the plugin's tasks: done now.
+        if (sessionsSavePending.getAndSet(false)) saveSessions();
         if (server != null) {
             server.stop(2);
             logger.sendInfo("Web dashboard stopped.");
@@ -3743,7 +3765,7 @@ public class WebPanel {
         }
         if (session.expiresAt() < now || now - session.readAt() > offlineTrustMillis) {
             pruneSessions();
-            saveSessions();
+            saveSessionsSoon();
             return null;
         }
         return session.access().has(LOGIN_PERMISSION) ? session : null;
