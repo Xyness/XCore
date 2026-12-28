@@ -141,6 +141,37 @@ public class LangNamespace {
     }
 
     /**
+     * {@link #getComponent(String, String...)} with every value taken as plain text: tags in a value
+     * are shown, never run. For values a player wrote or that come from the database (names, reasons,
+     * stored columns), which are not meant to carry formatting.
+     *
+     * @param key          The message key.
+     * @param replacements Alternating placeholder name and value pairs; the values are escaped.
+     * @return The parsed component.
+     * @since 2.3.4
+     */
+    public Component getComponentEscaped(String key, String... replacements) {
+        return parse(getMessage(key, escapedValues(replacements)));
+    }
+
+    /**
+     * {@link #getMessage(String, String...)} with every value escaped, see
+     * {@link #getComponentEscaped(String, String...)}.
+     *
+     * @since 2.3.4
+     */
+    public String getMessageEscaped(String key, String... replacements) {
+        return getMessage(key, escapedValues(replacements));
+    }
+
+    /** The pairs with each value escaped, the names left as they are. */
+    private static String[] escapedValues(String... replacements) {
+        String[] out = replacements.clone();
+        for (int i = 1; i < out.length; i += 2) out[i] = escape(out[i]);
+        return out;
+    }
+
+    /**
      * Parses a MiniMessage string, reusing the previous result for a string already seen.
      *
      * @param raw The MiniMessage string.

@@ -1,5 +1,7 @@
 package fr.xyness.XCore.Commands;
 
+import fr.xyness.XCore.Lang.LangNamespace;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -885,25 +887,25 @@ public class XCoreCommand {
     // -------------------------------------------------------------------------
 
     private void handlePlayer(CommandSender sender, String name) {
-        send(sender, "player-loading", "name", name);
+        send(sender, "player-loading", "name", LangNamespace.escape(name));
 
         core.playerCache().getPlayer(name).thenAccept(opt -> {
             if (opt.isEmpty()) {
-                send(sender, "player-not-found", "name", name);
+                send(sender, "player-not-found", "name", LangNamespace.escape(name));
                 return;
             }
             PlayerData data = opt.get();
             boolean online = Bukkit.getPlayerExact(data.getName()) != null;
 
             send(sender, "bar");
-            send(sender, "player-header", "name", data.getName(),
+            send(sender, "player-header", "name", LangNamespace.escape(data.getName()),
                 "status", lang().getMessageString(online ? "player-online" : "player-offline"));
             send(sender, "blank");
             send(sender, "player-server-uuid", "value", data.getUuid().toString());
-            send(sender, "player-mojang-uuid", "value", nonNull(data.getMojangUUID()));
-            send(sender, "player-texture", "value", nonNull(data.getTexture()));
-            send(sender, "player-last-login", "value", nonNull(data.getTargetData("last_login")));
-            send(sender, "player-last-logout", "value", nonNull(data.getTargetData("last_logout")));
+            send(sender, "player-mojang-uuid", "value", shown(data.getMojangUUID()));
+            send(sender, "player-texture", "value", shown(data.getTexture()));
+            send(sender, "player-last-login", "value", shown(data.getTargetData("last_login")));
+            send(sender, "player-last-logout", "value", shown(data.getTargetData("last_logout")));
 
             Map<String, Object> custom = new java.util.LinkedHashMap<>();
             for (Map.Entry<String, Object> entry : data.getData().entrySet()) {
@@ -915,13 +917,20 @@ public class XCoreCommand {
                 send(sender, "blank");
                 send(sender, "player-data-header", "count", String.valueOf(custom.size()));
                 for (Map.Entry<String, Object> entry : custom.entrySet()) {
+                    // Columns of every plugin, some written from what players typed: shown as text (F2).
                     send(sender, "player-data-entry",
-                        "key", entry.getKey(),
-                        "value", String.valueOf(entry.getValue()));
+                        "key", LangNamespace.escape(entry.getKey()),
+                        "value", LangNamespace.escape(String.valueOf(entry.getValue())));
                 }
             }
             send(sender, "bar");
         });
+    }
+
+    /** A stored value as text (its tags shown, not run), or the translated placeholder when missing. */
+    private String shown(Object value) {
+        String text = value == null ? "" : String.valueOf(value);
+        return text.isBlank() || "null".equals(text) ? lang().getMessageString("value-none") : LangNamespace.escape(text);
     }
 
     /** Renders a missing value as the translated placeholder rather than {@code null}. */

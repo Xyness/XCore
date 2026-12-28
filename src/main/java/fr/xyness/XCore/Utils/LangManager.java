@@ -215,6 +215,18 @@ public class LangManager {
     }
 
     /**
+     * {@link #getComponent(String, String...)} with every value taken as plain text: tags in a value
+     * are shown, never run. For names, reasons and stored values.
+     *
+     * @since 2.3.4
+     */
+    public Component getComponentEscaped(String key, String... replacements) {
+        String[] escaped = replacements.clone();
+        for (int i = 1; i < escaped.length; i += 2) escaped[i] = fr.xyness.XCore.Lang.LangNamespace.escape(escaped[i]);
+        return parse(getMessage(key, escaped));
+    }
+
+    /**
      * Parses a MiniMessage string, reusing the previous result for a string already seen.
      *
      * @param raw The MiniMessage string.
