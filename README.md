@@ -968,6 +968,8 @@ money().room(uuid, currency);                         // what still fits under m
 
 A withdrawal completes with `true` only when the whole amount left the balance. Another plugin's economy is only ever called on the server thread, since most of them are not thread-safe; when the economy behind Vault is XCore's own, the balance is reached directly, off it.
 
+A balance read on a server thread (`balance()`, `has()`, Vault's `getBalance`) never waits for the database. For a connected player it is always known. For anybody else this server has not seen in the last few minutes, it reads `0` and is fetched in the background for the next call; `/xcore diag` counts these answers. Never decide a payment on it: `withdraw` is the answer that counts.
+
 </details>
 
 <details>
