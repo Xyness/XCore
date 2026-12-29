@@ -180,19 +180,32 @@ final class ConfigSecrets {
         if (!submitted.contains(PLACEHOLDER)) return submitted;
 
         Lines stored = new Lines(current);
-        Map<List<Object>, Scalar> byPath = new HashMap<>();
-        // The last one wins on a key written twice, as it does for the parser.
-        for (Scalar scalar : scan(stored)) byPath.put(scalar.path(), scalar);
+        Map<List<Object>, List<Scalar>> byPath = new HashMap<>();
+        for (Scalar scalar : scan(stored)) byPath.computeIfAbsent(scalar.path(), key -> new ArrayList<>()).add(scalar);
 
         Lines lines = new Lines(submitted);
+        List<Scalar> sent = scan(lines);
+        Map<List<Object>, Integer> sentCount = new HashMap<>();
+        for (Scalar scalar : sent) sentCount.merge(scalar.path(), 1, Integer::sum);
+        // Each placeholder with the value of the same occurrence of its key: a key written twice
+        // got the last value in both places, and the first one was lost from the file. When the
+        // key is not written as many times as on disk, the last one, which the parser reads.
+        Map<Scalar, Scalar> originals = new HashMap<>();
+        Map<List<Object>, Integer> seen = new HashMap<>();
         List<Scalar> placeholders = new ArrayList<>();
-        for (Scalar scalar : scan(lines)) {
-            if (PLACEHOLDER.equals(valueAsWritten(lines, scalar))) placeholders.add(scalar);
+        for (Scalar scalar : sent) {
+            int occurrence = seen.merge(scalar.path(), 1, Integer::sum) - 1;
+            if (!PLACEHOLDER.equals(valueAsWritten(lines, scalar))) continue;
+            placeholders.add(scalar);
+            List<Scalar> candidates = byPath.get(scalar.path());
+            if (candidates == null) continue;
+            boolean aligned = candidates.size() == sentCount.get(scalar.path());
+            originals.put(scalar, aligned ? candidates.get(occurrence) : candidates.get(candidates.size() - 1));
         }
         placeholders.sort((a, b) -> Integer.compare(b.first(), a.first()));
 
         for (Scalar placeholder : placeholders) {
-            Scalar original = byPath.get(placeholder.path());
+            Scalar original = originals.get(placeholder);
             String line = lines.text.get(placeholder.first());
             if (original == null || placeholder.multiline()) throw new Refused(placeholder.first() + 1, dotted(placeholder.path()));
             String source = stored.text.get(original.first());
