@@ -17,6 +17,9 @@ repositories {
     maven { url 'https://repo.opencollab.dev/main/' }
     maven { url 'https://prism.celestis.dev/maven' }
 }
+configurations {
+    mockitoAgent
+}
 dependencies {
     compileOnly 'io.papermc.paper:paper-api:1.21.1-R0.1-SNAPSHOT'
     compileOnly 'org.apache.logging.log4j:log4j-core:2.20.0'
@@ -41,6 +44,13 @@ dependencies {
     testImplementation 'redis.clients:jedis:5.2.0'
     testImplementation 'com.google.code.gson:gson:2.10.1'
     testImplementation 'org.xerial:sqlite-jdbc:3.49.1.0'
+    // Stand-ins for the plugin, the server and the pool in the tests of the economy, the mailbox,
+    // the write buffer and the dashboard; the MySQL driver for the tests that run against a real
+    // MariaDB/MySQL when one is given (XCORE_TEST_MYSQL), skipped otherwise.
+    testImplementation 'org.mockito:mockito-core:5.22.0'
+    testImplementation 'com.zaxxer:HikariCP:5.1.0'
+    testImplementation 'com.mysql:mysql-connector-j:9.7.0'
+    mockitoAgent('org.mockito:mockito-core:5.22.0') { transitive = false }
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
@@ -48,6 +58,11 @@ dependencies {
 
 test {
     useJUnitPlatform()
+    // Mockito as an agent rather than attached at run time, which Java 21 warns about.
+    jvmArgs "-javaagent:${configurations.mockitoAgent.asPath}"
+    // One JVM per test class: some tests install a stand-in Bukkit server, which is a singleton,
+    // and the others must not run against it.
+    forkEvery = 1
 }
 // paper-plugin.yml used to carry its own hardcoded version, which drifted from the build and
 // made the server report an old release. It now takes the number from here.
