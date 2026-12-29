@@ -1,9 +1,11 @@
 # Version
-version: 2.3.3
+version: 2.4
 
 # Update date
-date: 18/12/2026
+date: 29/12/2026
 
 # Update notes
 update-notes:
-- "A Discord webhook blocked for long waits as long as Discord asks"
+- "Dashboard links work once, for 5 minutes"
+- "Safer dashboard defaults on new installs"
+- "Many economy and network sync fixes"
